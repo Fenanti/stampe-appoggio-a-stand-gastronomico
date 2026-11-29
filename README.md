@@ -1,0 +1,1 @@
+# stampe-appoggio-a-stand-gastronomico
