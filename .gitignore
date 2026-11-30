@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+*.egg
+*.spec
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Windows
+Thumbs.db
+desktop.ini
+
+# File di configurazione locale (NON devono finire su GitHub)
+# L'INI contiene URL DB, stampante, articoli selezionati
+talloncini_daemon.ini
+talloncini_daemon_stato.json
+
+# Log operativi (contengono dati della sagra)
+talloncini_daemon.log
+
+# File temporanei
+*.tmp
+*.bak

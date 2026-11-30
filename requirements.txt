@@ -1,0 +1,4 @@
+customtkinter>=5.2
+pywin32>=306
+psycopg2-binary>=2.9
+pyinstaller>=6.0
