@@ -2,22 +2,20 @@
 __pycache__/
 *.py[cod]
 *$py.class
-*.so
+*.egg-info/
 .Python
 
-# Virtual environment
+# Ambiente virtuale
 venv/
 .venv/
 env/
 
-# Build artifacts
+# Artefatti di build
 build/
 dist/
-*.egg-info/
-*.egg
 *.spec
 
-# IDE
+# Editor
 .vscode/
 .idea/
 *.swp
@@ -27,14 +25,20 @@ dist/
 Thumbs.db
 desktop.ini
 
-# File di configurazione locale (NON devono finire su GitHub)
-# L'INI contiene URL DB, stampante, articoli selezionati
+# Dati e configurazione locale: non devono mai finire nel repository.
+# Vivono in C:\sagra, ma se un domani vengono copiati qui git li blocca.
+sagra.ini
 talloncini_daemon.ini
-talloncini_daemon_stato.json
-
-# Log operativi (contengono dati della sagra)
 talloncini_daemon.log
+talloncini_daemon_stato.json
+config_stampa.json
+config.json
+database.db
+*.db
+*.sqlite
+*.sqlite3
 
-# File temporanei
+# Temporanei di stampa
+stampa_totali.txt
 *.tmp
 *.bak

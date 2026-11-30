@@ -1,14 +1,20 @@
-"""Lettura e scrittura di talloncini_daemon.ini, thread-safe."""
+r"""Lettura e scrittura di talloncini_daemon.ini, thread-safe.
+
+La URL del database arriva da C:\sagra\sagra.ini, chiave database_url:
+il gestionale resta la fonte autorevole e il demone la segue a ogni avvio.
+"""
 import configparser
 import threading
 
-from logger import set_attivo
+from logger import log, set_attivo
 from percorsi import CONFIG_FILE, SAGRA_INI
 
 _INTESTAZIONE = "; Configurazione Talloncini Daemon - modificabile anche a mano\n"
 
+_URL_FALLBACK = r"sqlite:///c:\sagra\database.db"
+
 _VALORI_DEFAULT = {
-    "database": {"url": ""},
+    "database": {"url": "", "segui_sagra_ini": "true"},
     "stampante": {"nome": "", "modalita": "driver"},
     "articoli": {"ids": "", "nomi": "", "reparto_appoggio": "reparto3"},
     "opzioni": {
@@ -22,12 +28,27 @@ _VALORI_DEFAULT = {
 
 
 def leggi_url_sagra_ini() -> str:
-    """Al primo avvio eredita la URL del database da sagra.ini."""
-    if SAGRA_INI.exists():
-        for riga in SAGRA_INI.read_text(encoding="utf-8", errors="ignore").splitlines():
-            if riga.strip().startswith("database_url"):
-                return riga.split("=", 1)[1].strip()
-    return r"sqlite:///c:\sagra\database.db"
+    """Estrae database_url da sagra.ini.
+
+    Riconosce la chiave esatta (non suffissi come database_url_backup), ignora
+    commenti e righe vuote, tollera spazi attorno a '=' e virgolette nel valore.
+    Restituisce stringa vuota se il file manca o la chiave non c'e'.
+    """
+    if not SAGRA_INI.exists():
+        return ""
+    try:
+        testo = SAGRA_INI.read_text(encoding="utf-8", errors="ignore")
+    except OSError as err:
+        log(f"Lettura di sagra.ini non riuscita: {err}")
+        return ""
+    for riga in testo.splitlines():
+        riga = riga.strip()
+        if not riga or riga.startswith(("#", ";")) or "=" not in riga:
+            continue
+        chiave, valore = riga.split("=", 1)
+        if chiave.strip().lower() == "database_url":
+            return valore.strip().strip('"').strip("'")
+    return ""
 
 
 class Config:
@@ -37,17 +58,36 @@ class Config:
         self.cp.read_dict(_VALORI_DEFAULT)
         if CONFIG_FILE.exists():
             self.cp.read(CONFIG_FILE, encoding="utf-8")
-        if not self.cp.get("database", "url"):
-            self.cp["database"]["url"] = leggi_url_sagra_ini()
-            self.save()
-        # Difesa: INI vecchi scritti prima dell'introduzione di queste chiavi
+
+        # Difesa: INI vecchi scritti prima dell'introduzione di queste chiavi.
         if "modalita" not in self.cp["stampante"]:
             self.cp["stampante"]["modalita"] = "driver"
         if "log_attivo" not in self.cp["opzioni"]:
             self.cp["opzioni"]["log_attivo"] = "true"
         if "talloncini_attivi" not in self.cp["opzioni"]:
             self.cp["opzioni"]["talloncini_attivi"] = "true"
+        if "segui_sagra_ini" not in self.cp["database"]:
+            self.cp["database"]["segui_sagra_ini"] = "true"
+
+        self._allinea_url()
         set_attivo(self.log_attivo)
+
+    def _allinea_url(self):
+        """sagra.ini comanda: se contiene database_url, quella vince."""
+        url_sagra = leggi_url_sagra_ini()
+        url_attuale = self.cp["database"]["url"].strip()
+
+        if self.segui_sagra_ini and url_sagra:
+            if url_attuale != url_sagra:
+                self.cp["database"]["url"] = url_sagra
+                self.save()
+                log(f"URL database allineata a sagra.ini: {url_sagra}")
+            return
+
+        if not url_attuale:
+            self.cp["database"]["url"] = url_sagra or _URL_FALLBACK
+            self.save()
+            log(f"URL database inizializzata: {self.cp['database']['url']}")
 
     def save(self):
         with self.lock, open(CONFIG_FILE, "w", encoding="utf-8") as f:
@@ -57,6 +97,10 @@ class Config:
     @property
     def url(self):
         return self.cp["database"]["url"]
+
+    @property
+    def segui_sagra_ini(self):
+        return self.cp.getboolean("database", "segui_sagra_ini")
 
     @property
     def stampante(self):
@@ -96,6 +140,9 @@ class Config:
     def set_ultimo_id(self, valore):
         self.cp["stato"]["ultimo_id"] = str(valore)
         self.save()
+
+    def set_segui_sagra_ini(self, attivo):
+        self.cp["database"]["segui_sagra_ini"] = "true" if attivo else "false"
 
     def set_stampante(self, nome):
         self.cp["stampante"]["nome"] = nome
