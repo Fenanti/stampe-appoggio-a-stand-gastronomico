@@ -10,16 +10,6 @@ venv/
 .venv/
 env/
 
-# Artefatti di build
-build/
-dist/
-*.spec
-
-# Eseguibili: si distribuiscono nelle Releases, non nel repository
-*.exe
-Talloncini_Chiusura.exe
-TallonciniDaemon.exe
-
 # Editor
 .vscode/
 .idea/
