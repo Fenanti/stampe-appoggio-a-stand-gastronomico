@@ -1,9 +1,13 @@
-"""Stampa dei talloncini con due modalita' selezionabili da INI.
+"""Stampa dei talloncini e dei documenti di testo con due modalita'.
 
 - "driver": job Windows renderizzato dal driver installato (GDI).
-  Il taglio a fine talloncino lo esegue il driver, se supportato.
-- "raw": byte ESC/POS puri al firmware (taglierina garantita),
-  richiede stampante termica ESC/POS installata.
+- "raw": byte ESC/POS puri al firmware (taglierina garantita).
+
+Il testo multi-riga viene disegnato su una griglia a passo fisso: se il driver
+sostituisce il font monospazio con uno proporzionale, le colonne restano
+allineate comunque. I marcatori SEGNA_GRANDE / SEGNA_NORMALE producono grassetto
+a doppia dimensione in entrambe le modalita', occupando due colonne per carattere
+esattamente come fa il firmware della stampante.
 """
 import win32con
 import win32print
@@ -14,6 +18,45 @@ from logger import log
 ESC = b"\x1b"
 GS = b"\x1d"
 
+# Marcatori di stile nel testo del layout: non compaiono mai nei dati del
+# listino e vengono rimossi prima di misurare le larghezze.
+SEGNA_GRANDE = "\x01"
+SEGNA_NORMALE = "\x02"
+
+# Inizializzazione ESC/POS: reset, tabella CP858 (euro), allineamento a sinistra,
+# Font A. Senza questi tre comandi il firmware puo' restare centrato o in Font B
+# e le colonne del riepilogo non tornano.
+_INIT_RAW = ESC + b"@" + ESC + b"t\x13" + ESC + b"a\x00" + ESC + b"M\x00"
+
+_GRASSETO_ON = ESC + b"E\x01"
+_GRASSETO_OFF = ESC + b"E\x00"
+_DOPPIO_ON = GS + b"!\x11"      # doppia larghezza + doppia altezza
+_DOPPIO_OFF = GS + b"!\x00"
+
+
+def _segmenti(riga: str) -> list:
+    """Spezza la riga in (testo, grande) interpretando i marcatori di stile."""
+    segmenti = []
+    buf = []
+    grande = False
+    for carattere in riga:
+        if carattere in (SEGNA_GRANDE, SEGNA_NORMALE):
+            if buf:
+                segmenti.append(("".join(buf), grande))
+                buf = []
+            grande = carattere == SEGNA_GRANDE
+        else:
+            buf.append(carattere)
+    if buf:
+        segmenti.append(("".join(buf), grande))
+    return segmenti
+
+
+def _colonne_riga(riga: str) -> int:
+    """Larghezza reale in colonne: un carattere doppio occupa due celle."""
+    return sum(len(testo) * (2 if grande else 1)
+               for testo, grande in _segmenti(riga))
+
 
 # ----------------------------- MODALITA' RAW -----------------------------
 def _enc(testo: str) -> bytes:
@@ -21,8 +64,21 @@ def _enc(testo: str) -> bytes:
     return testo.encode("cp858", errors="replace")
 
 
+def _enc_riga(riga: str) -> bytes:
+    """Codifica una riga traducendo i marcatori in comandi ESC/POS."""
+    pezzi = []
+    for testo, grande in _segmenti(riga):
+        if grande:
+            pezzi.append(_GRASSETO_ON + _DOPPIO_ON)
+        pezzi.append(_enc(testo))
+        if grande:
+            pezzi.append(_DOPPIO_OFF + _GRASSETO_OFF)
+    return b"".join(pezzi)
+
+
 def costruisci_talloncino(descrizione: str, num_scontrino: int) -> bytes:
     out = ESC + b"@"           # reset stampante
+    out += ESC + b"t\x13"      # tabella CP858 (Multilingual Latin I + Euro)
     out += ESC + b"a\x01"      # allineamento centro
     out += GS + b"!\x11"       # carattere doppio
     out += _enc(descrizione.upper()) + b"\n"
@@ -82,7 +138,98 @@ def stampa_via_driver(nome_stampante: str, descrizione: str, num_scontrino: int)
         dc.EndPage()
         dc.EndDoc()
     except Exception:
-        # job fallito: abortiamo, altrimenti lo spooler resta inceppato
+        try:
+            dc.AbortDoc()
+        except Exception as err:  # noqa: BLE001 - abort su doc gia' chiuso: ignorabile
+            log(f"AbortDoc non riuscito (ignorabile): {err}")
+        raise
+    finally:
+        dc.DeleteDC()
+
+
+def _passo_griglia(dc, colonne: int, utile: int, altezza_partenza: int, fixed: int):
+    """Sceglie l'altezza font per cui 'colonne' caratteri entrano nella larghezza.
+
+    Ritorna (passo, interlinea, altezza). Il passo e' la larghezza misurata di un
+    carattere: disegnando ogni carattere a margine + i * passo si ottiene una
+    griglia monospazio anche se il font scelto dal driver non lo e'.
+    """
+    altezza = max(6, altezza_partenza)
+    passo, interlinea = 1, altezza + 2
+    for _ in range(6):
+        font = win32ui.CreateFont({
+            "name": "Courier New",
+            "height": altezza,
+            "pitch and family": fixed,
+        })
+        dc.SelectObject(font)
+        larghezza_cella, altezza_cella = dc.GetTextExtent("M")
+        passo = max(1, larghezza_cella)
+        interlinea = max(altezza + 2, altezza_cella + 2)
+        if passo * colonne <= utile or altezza <= 6:
+            break
+        altezza = max(6, int(altezza * utile / (passo * colonne)))
+    return passo, interlinea, altezza
+
+
+def stampa_testo_via_driver(nome_stampante: str, testo: str) -> None:
+    """Documento multi-riga incolonnato, con paginazione sull'area stampabile."""
+    righe = testo.splitlines()
+    colonne = max((_colonne_riga(r) for r in righe), default=32)
+    colonne = max(1, colonne)
+    fixed = getattr(win32con, "FIXED_PITCH", 1) | getattr(win32con, "FF_MODERN", 48)
+
+    dc = win32ui.CreateDC()
+    dc.CreatePrinterDC(nome_stampante)
+    try:
+        dc.StartDoc("Riepilogo Chiusura")
+        dc.StartPage()
+
+        dpi_y = dc.GetDeviceCaps(win32con.LOGPIXELSY)
+        margine = max(1, dc.GetDeviceCaps(win32con.LOGPIXELSX) // 8)
+        utile = max(1, dc.GetDeviceCaps(win32con.HORZRES) - 2 * margine)
+        altezza_pagina = dc.GetDeviceCaps(win32con.VERTRES)
+
+        dc.SetBkMode(win32con.TRANSPARENT)
+        dc.SetTextAlign(win32con.TA_LEFT | win32con.TA_TOP)
+        passo, interlinea, altezza = _passo_griglia(
+            dc, colonne, utile, dpi_y // 7, fixed)
+
+        font_normale = win32ui.CreateFont({
+            "name": "Courier New",
+            "height": altezza,
+            "pitch and family": fixed,
+        })
+        font_grande = win32ui.CreateFont({
+            "name": "Courier New",
+            "height": altezza * 2,
+            "weight": win32con.FW_BOLD,
+            "pitch and family": fixed,
+        })
+
+        y = margine
+        for riga in righe:
+            segmenti = _segmenti(riga)
+            alta = any(grande for _, grande in segmenti)
+            passo_riga = interlinea * 2 if alta else interlinea
+            if y + passo_riga > altezza_pagina - margine:
+                dc.EndPage()
+                dc.StartPage()
+                y = margine
+
+            colonna = 0
+            for testo_seg, grande in segmenti:
+                dc.SelectObject(font_grande if grande else font_normale)
+                avanzamento = 2 if grande else 1
+                for carattere in testo_seg:
+                    if carattere != " ":
+                        dc.TextOut(margine + colonna * passo, y, carattere)
+                    colonna += avanzamento
+            y += passo_riga
+
+        dc.EndPage()
+        dc.EndDoc()
+    except Exception:
         try:
             dc.AbortDoc()
         except Exception as err:  # noqa: BLE001 - abort su doc gia' chiuso: ignorabile
@@ -101,51 +248,12 @@ def stampa_talloncino(modalita: str, nome_stampante: str,
         stampa_via_driver(nome_stampante, descrizione, num_scontrino)
 
 
-def stampa_testo_via_driver(nome_stampante: str, testo: str) -> None:
-    """Stampa testo multi-riga via driver Windows (GDI) con font monospazio."""
-    dc = win32ui.CreateDC()
-    dc.CreatePrinterDC(nome_stampante)
-    try:
-        dc.StartDoc("Riepilogo Chiusura")
-        dc.StartPage()
-
-        dpi_y = dc.GetDeviceCaps(win32con.LOGPIXELSY)
-        margine_x = dc.GetDeviceCaps(win32con.LOGPIXELSX) // 8
-        altezza_riga = max(1, dpi_y // 7)
-        altezza_pagina = dc.GetDeviceCaps(win32con.VERTRES)
-
-        font = win32ui.CreateFont({
-            "name": "Consolas",
-            "height": altezza_riga,
-        })
-        dc.SetBkMode(win32con.TRANSPARENT)
-        dc.SelectObject(font)
-
-        y = dpi_y // 4
-        for riga in testo.splitlines():
-            if y + altezza_riga > altezza_pagina - dpi_y // 4:
-                dc.EndPage()
-                dc.StartPage()
-                y = dpi_y // 4
-            dc.TextOut(margine_x, y, riga)
-            y += altezza_riga
-
-        dc.EndPage()
-        dc.EndDoc()
-    except Exception:
-        try:
-            dc.AbortDoc()
-        except Exception as err:  # noqa: BLE001 - abort su doc gia' chiuso: ignorabile
-            log(f"AbortDoc non riuscito (ignorabile): {err}")
-        raise
-    finally:
-        dc.DeleteDC()
-
-
 def stampa_testo(modalita: str, nome_stampante: str, testo: str) -> None:
     """Stampa un documento di testo (es. chiusura serata) secondo la modalita'."""
     if modalita == "raw":
-        dati = ESC + b"@" + _enc(testo) + b"\n" + GS + b"V\x42\x00"
+        corpo = b"\n".join(_enc_riga(r) for r in testo.splitlines())
+        dati = _INIT_RAW + corpo + b"\n\n" + _DOPPIO_OFF + _GRASSETO_OFF
+        dati += GS + b"V\x42\x00"
         stampa_raw(nome_stampante, dati)
     else:
         stampa_testo_via_driver(nome_stampante, testo)

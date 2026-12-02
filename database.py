@@ -1,4 +1,9 @@
-"""Accesso al database di Gestione Stand Gastronomico (SQLite o PostgreSQL)."""
+"""Accesso al database di Gestione Stand Gastronomico (SQLite o PostgreSQL).
+
+La connessione e' condivisa fra worker, GUI e thread di chiusura/ristampa:
+query() e' serializzata da un lock perche' sqlite3 e psycopg2 non garantiscono
+l'uso concorrente dello stesso cursore.
+"""
 import sqlite3
 import threading
 
@@ -65,8 +70,15 @@ class DB:
         return reparti
 
     def trova_tabella_righe(self, logga: bool = True):
-        """Auto-rileva la tabella righe ordine (FK id_ordine + colonna quantita)."""
-        for tab in self._tabelle():
+        """Auto-rileva la tabella righe ordine (FK id_ordine + colonna quantita).
+
+        La tabella canonica 'righe' ha la precedenza: l'ordine restituito da
+        _tabelle() e' arbitrario e altre tabelle di dettaglio (righe_articoli,
+        righe_sconti...) potrebbero soddisfare i criteri in modo spurio.
+        """
+        tabelle = self._tabelle()
+        tabelle.sort(key=lambda t: (t.lower() != "righe", t.lower()))
+        for tab in tabelle:
             if "sconto" in tab.lower():
                 continue
             cols = self._colonne(tab)

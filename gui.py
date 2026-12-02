@@ -2,8 +2,9 @@
 Interfaccia grafica del Talloncini Daemon (CustomTkinter).
 
 Tab predefinito all'avvio: RISTAMPA. Manuale richiamabile con "?" o F1.
-La scheda Chiusura carica i dati da sola all'avvio e posiziona il filtro
-sulla serata più recente presente nel database.
+La scheda Chiusura carica i dati da sola all'avvio, posiziona il filtro sulla
+serata più recente e aggiorna la distinta con debounce e scarto delle risposte
+superate, così digitando una data non si vedono risultati incoerenti.
 """
 import threading
 import time
@@ -50,6 +51,10 @@ class App(ctk.CTk):
 
         self.checks = {}
         self.articoli = []
+
+        # Debounce del filtro chiusura e token per scartare le risposte vecchie.
+        self._filtro_job = None
+        self._filtro_token = 0
 
         self._build_header()
         self._build_tabs()
@@ -368,7 +373,7 @@ class App(ctk.CTk):
         frame_articoli = ctk.CTkFrame(colonne)
         frame_articoli.grid(row=0, column=1, sticky="nsew", padx=(3, 0))
         ctk.CTkLabel(
-            frame_articoli, text="🍝 Distinta Articoli",
+            frame_articoli, text="🍝 Distinta Articoli (EUR)",
             font=ctk.CTkFont(size=12, weight="bold"),
         ).pack(anchor="w", padx=8, pady=(6, 3))
 
@@ -434,6 +439,13 @@ class App(ctk.CTk):
         self.entry_giorno.insert(0, giorno)
 
     def _filtra_chiusura(self):
+        """Debounce: una sola interrogazione dopo che l'operatore ha finito di digitare."""
+        if self._filtro_job is not None:
+            self.after_cancel(self._filtro_job)
+        self._filtro_job = self.after(220, self._filtra_chiusura_adesso)
+
+    def _filtra_chiusura_adesso(self):
+        self._filtro_job = None
         giorno = self.entry_giorno.get().strip().zfill(2)
         mese = self.entry_mese.get().strip().zfill(2)
         anno = self.entry_anno.get().strip()
@@ -452,17 +464,27 @@ class App(ctk.CTk):
             pattern = ""
 
         self.lbl_periodo.configure(text=f"Periodo: {pattern or 'Tutti'}")
+        self._filtro_token += 1
         threading.Thread(
-            target=self._carica_articoli_thread, args=(pattern,), daemon=True,
+            target=self._carica_articoli_thread,
+            args=(pattern, self._filtro_token), daemon=True,
         ).start()
         self._render_serate()
 
-    def _carica_articoli_thread(self, pattern):
+    def _carica_articoli_thread(self, pattern, token):
         try:
-            self.articoli_venduti = fetch_articoli_venduti(self.db, pattern)
-            self.after(0, self._render_articoli)
+            dati = fetch_articoli_venduti(self.db, pattern)
         except Exception:  # noqa: BLE001 - la GUI non deve morire
             log(traceback.format_exc())
+            return
+        self.after(0, self._applica_articoli, dati, token)
+
+    def _applica_articoli(self, dati, token):
+        """Scarta le risposte superate: vince sempre l'ultimo filtro digitato."""
+        if token != self._filtro_token:
+            return
+        self.articoli_venduti = dati
+        self._render_articoli()
 
     def _render_serate(self):
         for w in self.container_serate.winfo_children():
@@ -501,6 +523,7 @@ class App(ctk.CTk):
             ).pack(anchor="w", padx=10, pady=(0, 8))
 
     def _render_articoli(self):
+        """Distinta per categoria con subtotali, coerente con il layout di stampa."""
         for w in self.container_articoli.winfo_children():
             w.destroy()
 
@@ -512,22 +535,49 @@ class App(ctk.CTk):
             return
 
         categoria_corrente = None
-        for a in self.articoli_venduti:
-            if a.categoria != categoria_corrente:
-                categoria_corrente = a.categoria
+        subtotale = 0.0
+        totale_distinta = 0.0
+        pezzi = 0
+
+        for a in [*self.articoli_venduti, None]:
+            nuova = a.categoria if a else None
+            if nuova != categoria_corrente:
+                if categoria_corrente is not None:
+                    ctk.CTkLabel(
+                        self.container_articoli,
+                        text=f"Subtotale  {subtotale:.2f}",
+                        anchor="e", font=ctk.CTkFont(size=11, weight="bold"),
+                        text_color=PALETTE["muted"],
+                    ).pack(fill="x", padx=12, pady=(0, 2))
+                categoria_corrente = nuova
+                subtotale = 0.0
+                if categoria_corrente is not None:
+                    ctk.CTkLabel(
+                        self.container_articoli,
+                        text=categoria_corrente.upper(),
+                        anchor="w",
+                        font=ctk.CTkFont(size=11, weight="bold"),
+                        text_color=PALETTE["amber"],
+                    ).pack(anchor="w", padx=5, pady=(8, 2))
+            if a:
                 ctk.CTkLabel(
                     self.container_articoli,
-                    text=categoria_corrente.upper(),
-                    anchor="w",
-                    font=ctk.CTkFont(size=11, weight="bold"),
-                    text_color=PALETTE["amber"],
-                ).pack(anchor="w", padx=5, pady=(8, 2))
-            tot_str = f"{int(a.totale)}€" if a.totale == int(a.totale) else f"{a.totale:.2f}€"
-            ctk.CTkLabel(
-                self.container_articoli,
-                text=f"• {a.descrizione}  [x{a.quantita_totale}]  {tot_str}",
-                anchor="w", font=ctk.CTkFont(size=12),
-            ).pack(anchor="w", padx=12, pady=2)
+                    text=f"• {a.descrizione}  [x{a.quantita_totale}]  {a.totale:.2f}",
+                    anchor="w", font=ctk.CTkFont(size=12),
+                ).pack(anchor="w", padx=12, pady=2)
+                subtotale += a.totale
+                totale_distinta += a.totale
+                pezzi += a.quantita_totale
+
+        ctk.CTkFrame(
+            self.container_articoli, height=2, fg_color=PALETTE["line"],
+        ).pack(fill="x", padx=8, pady=(8, 4))
+        ctk.CTkLabel(
+            self.container_articoli,
+            text=f"Pezzi {pezzi}   ·   TOTALE DISTINTA  {totale_distinta:.2f}",
+            anchor="w", font=ctk.CTkFont(size=12, weight="bold"),
+            text_color=PALETTE["green"],
+        ).pack(anchor="w", padx=8, pady=(0, 8))
 
     def _stampa_chiusura(self):
         if not self.cfg.stampante:
