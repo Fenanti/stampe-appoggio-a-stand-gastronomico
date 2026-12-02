@@ -110,6 +110,8 @@ class Worker(threading.Thread):
             self.stats["ultimo_ordine"] = ordine["progressivo"]
 
     def processa(self, ordine, descrizioni):
+        if not self.cfg.talloncini_attivi:
+            return
         if ordine["stampa_veloce"] and self.cfg.ignora_cassa_veloce:
             return
 

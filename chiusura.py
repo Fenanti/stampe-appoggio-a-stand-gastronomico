@@ -20,6 +20,8 @@ class SerataRiepilogo:
 class ArticoloVenduto:
     descrizione: str
     quantita_totale: int
+    totale: float = 0.0
+    categoria: str = "Altro"
 
 
 def fetch_riepilogo_serate(db: DB) -> list[SerataRiepilogo]:
@@ -32,8 +34,8 @@ def fetch_riepilogo_serate(db: DB) -> list[SerataRiepilogo]:
             "GROUP BY CAST(serata AS TEXT) ORDER BY serata DESC"
         )
     except Exception as err:  # noqa: BLE001
-            log(f"Errore caricamento: {err}")
-            return []
+        log(f"Errore caricamento: {err}")
+        return []
 
     return [
         SerataRiepilogo(
@@ -46,27 +48,37 @@ def fetch_riepilogo_serate(db: DB) -> list[SerataRiepilogo]:
 
 
 def fetch_articoli_venduti(db: DB, pattern: str = "") -> list[ArticoloVenduto]:
-    """Articoli venduti aggregati per descrizione, filtrati per pattern data.
+    """Articoli venduti aggregati per categoria e descrizione, filtrati per pattern data.
 
     Pattern: "2026", "2026-11", "2026-11-24", "" per tutto.
     """
     like_pattern = f"{pattern}%" if pattern else "%"
     try:
         righe = db.query(
-            "SELECT r.descrizione, SUM(r.quantita) AS qta_tot "
-            "FROM righe r JOIN ordini o ON r.id_ordine = o.id "
+            "SELECT r.descrizione, "
+            "COALESCE(NULLIF(TRIM(ra.desc_tipologia), ''), 'Altro') AS categoria, "
+            "MIN(COALESCE(ra.pos_tipologia, 999999)) AS pos_cat, "
+            "MIN(COALESCE(ra.posizione, 999999)) AS pos_art, "
+            "SUM(r.quantita) AS qta_tot, "
+            "SUM(r.quantita * COALESCE(ra.prezzo, 0)) AS tot_euro "
+            "FROM righe r "
+            "JOIN ordini o ON r.id_ordine = o.id "
+            "LEFT JOIN righe_articoli ra ON ra.id_riga = r.id "
             "WHERE CAST(o.serata AS TEXT) LIKE ? "
-            "GROUP BY r.descrizione ORDER BY qta_tot DESC",
+            "GROUP BY r.descrizione, COALESCE(NULLIF(TRIM(ra.desc_tipologia), ''), 'Altro') "
+            "ORDER BY pos_cat ASC, categoria ASC, pos_art ASC, r.descrizione ASC",
             (like_pattern,),
         )
     except Exception as err:  # noqa: BLE001
-            log(f"Errore caricamento: {err}")
-    return []
+        log(f"Errore caricamento: {err}")
+        return []
 
     return [
         ArticoloVenduto(
             descrizione=r["descrizione"] or "Articolo",
             quantita_totale=int(r["qta_tot"] or 0),
+            totale=float(r["tot_euro"] or 0),
+            categoria=r["categoria"] or "Altro",
         )
         for r in righe
     ]
@@ -87,11 +99,12 @@ def costruisci_layout_stampa(
         spazi = larghezza - len(testo)
         return " " * (spazi // 2) + testo + " " * (spazi - spazi // 2)
 
-    def formatta_riga(desc: str, qta: int) -> str:
-        qta_str = f"x{qta}"
-        spazio_desc = max(0, larghezza - len(qta_str) - 1)
+    def formatta_riga(desc: str, qta: int, tot_art: float) -> str:
+        tot_str = f"{int(tot_art)}€" if tot_art == int(tot_art) else f"{tot_art:.2f}€"
+        destra = f"x{qta} {tot_str}"
+        spazio_desc = max(0, larghezza - len(destra) - 1)
         desc_troncata = desc[:spazio_desc] if len(desc) > spazio_desc else desc
-        return f"{desc_troncata:<{spazio_desc}} {qta_str}"
+        return f"{desc_troncata:<{spazio_desc}} {destra}"
 
     output.append(linea_piena)
     output.append(centra("TOTALI SERATA"))
@@ -107,8 +120,16 @@ def costruisci_layout_stampa(
     if not articoli:
         output.append(centra("Nessun articolo"))
     else:
+        categoria_corrente = None
         for articolo in articoli:
-            output.append(formatta_riga(articolo.descrizione, articolo.quantita_totale))
+            if articolo.categoria != categoria_corrente:
+                if categoria_corrente is not None:
+                    output.append("")
+                categoria_corrente = articolo.categoria
+                output.append(centra(f"[ {categoria_corrente.upper()} ]"))
+            output.append(
+                formatta_riga(articolo.descrizione, articolo.quantita_totale, articolo.totale)
+            )
 
     output.append(linea_trattini)
     output.append("")

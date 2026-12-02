@@ -511,12 +511,23 @@ class App(ctk.CTk):
             ).pack(pady=20)
             return
 
+        categoria_corrente = None
         for a in self.articoli_venduti:
+            if a.categoria != categoria_corrente:
+                categoria_corrente = a.categoria
+                ctk.CTkLabel(
+                    self.container_articoli,
+                    text=categoria_corrente.upper(),
+                    anchor="w",
+                    font=ctk.CTkFont(size=11, weight="bold"),
+                    text_color=PALETTE["amber"],
+                ).pack(anchor="w", padx=5, pady=(8, 2))
+            tot_str = f"{int(a.totale)}€" if a.totale == int(a.totale) else f"{a.totale:.2f}€"
             ctk.CTkLabel(
                 self.container_articoli,
-                text=f"• {a.descrizione}  [x{a.quantita_totale}]",
+                text=f"• {a.descrizione}  [x{a.quantita_totale}]  {tot_str}",
                 anchor="w", font=ctk.CTkFont(size=12),
-            ).pack(anchor="w", padx=5, pady=2)
+            ).pack(anchor="w", padx=12, pady=2)
 
     def _stampa_chiusura(self):
         if not self.cfg.stampante:
@@ -552,9 +563,8 @@ class App(ctk.CTk):
 
     def _stampa_chiusura_thread(self, layout):
         try:
-            from stampante import stampa_raw
-            dati = layout.encode("cp858", errors="replace")
-            stampa_raw(self.cfg.stampante, dati)
+            from stampante import stampa_testo
+            stampa_testo(self.cfg.modalita_stampa, self.cfg.stampante, layout)
             self.after(0, lambda: self.lbl_stato_chiusura.configure(
                 text="✅ Stampa inviata", text_color=PALETTE["green"],
             ))
@@ -698,7 +708,22 @@ class App(ctk.CTk):
         log(f"Produzione file di log: {'attiva' if attivo else 'disattiva'}")
 
     def test_stampa(self):
-        stampa_talloncino(self.cfg.modalita_stampa, self.combo.get(), "TEST STAMPANTE", 0)
+        stampante = self.combo.get()
+        if not stampante or stampante == "-":
+            log("Test stampa annullato: nessuna stampante selezionata.")
+            return
+        modalita = self.cfg.modalita_stampa
+        threading.Thread(
+            target=self._test_stampa_thread, args=(modalita, stampante), daemon=True,
+        ).start()
+
+    def _test_stampa_thread(self, modalita, stampante):
+        try:
+            stampa_talloncino(modalita, stampante, "TEST STAMPANTE", 0)
+            log(f"Stampa di test inviata a {stampante} [{modalita}]")
+        except Exception:  # noqa: BLE001 - la GUI non deve morire
+            log("Errore durante la stampa di test:")
+            log(traceback.format_exc())
 
     # ------------------------------ ARTICOLI ------------------------------
     def _tab_articoli(self, tab):

@@ -101,6 +101,56 @@ def stampa_talloncino(modalita: str, nome_stampante: str,
         stampa_via_driver(nome_stampante, descrizione, num_scontrino)
 
 
+def stampa_testo_via_driver(nome_stampante: str, testo: str) -> None:
+    """Stampa testo multi-riga via driver Windows (GDI) con font monospazio."""
+    dc = win32ui.CreateDC()
+    dc.CreatePrinterDC(nome_stampante)
+    try:
+        dc.StartDoc("Riepilogo Chiusura")
+        dc.StartPage()
+
+        dpi_y = dc.GetDeviceCaps(win32con.LOGPIXELSY)
+        margine_x = dc.GetDeviceCaps(win32con.LOGPIXELSX) // 8
+        altezza_riga = max(1, dpi_y // 7)
+        altezza_pagina = dc.GetDeviceCaps(win32con.VERTRES)
+
+        font = win32ui.CreateFont({
+            "name": "Consolas",
+            "height": altezza_riga,
+        })
+        dc.SetBkMode(win32con.TRANSPARENT)
+        dc.SelectObject(font)
+
+        y = dpi_y // 4
+        for riga in testo.splitlines():
+            if y + altezza_riga > altezza_pagina - dpi_y // 4:
+                dc.EndPage()
+                dc.StartPage()
+                y = dpi_y // 4
+            dc.TextOut(margine_x, y, riga)
+            y += altezza_riga
+
+        dc.EndPage()
+        dc.EndDoc()
+    except Exception:
+        try:
+            dc.AbortDoc()
+        except Exception as err:  # noqa: BLE001 - abort su doc gia' chiuso: ignorabile
+            log(f"AbortDoc non riuscito (ignorabile): {err}")
+        raise
+    finally:
+        dc.DeleteDC()
+
+
+def stampa_testo(modalita: str, nome_stampante: str, testo: str) -> None:
+    """Stampa un documento di testo (es. chiusura serata) secondo la modalita'."""
+    if modalita == "raw":
+        dati = ESC + b"@" + _enc(testo) + b"\n" + GS + b"V\x42\x00"
+        stampa_raw(nome_stampante, dati)
+    else:
+        stampa_testo_via_driver(nome_stampante, testo)
+
+
 def elenco_stampanti() -> list:
     try:
         return [p[2] for p in win32print.EnumPrinters(

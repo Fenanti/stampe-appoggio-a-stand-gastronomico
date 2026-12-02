@@ -1,5 +1,6 @@
 """Accesso al database di Gestione Stand Gastronomico (SQLite o PostgreSQL)."""
 import sqlite3
+import threading
 
 from logger import log
 
@@ -9,6 +10,7 @@ class DB:
 
     def __init__(self, url: str, log_connessione: bool = True):
         self.url = url
+        self._lock = threading.Lock()
         if url.startswith("sqlite"):
             path = url.replace("sqlite:///", "").split("?")[0]
             self.conn = sqlite3.connect(path, check_same_thread=False)
@@ -25,13 +27,14 @@ class DB:
             log(f"Connesso al database: {url} [{self.backend}]")
 
     def query(self, sql, params=()):
-        if self.backend == "postgres":
-            sql = sql.replace("?", "%s")
-            cur = self.conn.cursor(cursor_factory=self.dict_cursor)
-        else:
-            cur = self.conn.cursor()
-        cur.execute(sql, params)
-        return cur.fetchall()
+        with self._lock:
+            if self.backend == "postgres":
+                sql = sql.replace("?", "%s")
+                cur = self.conn.cursor(cursor_factory=self.dict_cursor)
+            else:
+                cur = self.conn.cursor()
+            cur.execute(sql, params)
+            return cur.fetchall()
 
     def close(self):
         """Chiusura best-effort: una connessione gia' chiusa non e' un errore."""

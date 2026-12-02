@@ -53,7 +53,7 @@ def leggi_url_sagra_ini() -> str:
 
 class Config:
     def __init__(self):
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.cp = configparser.ConfigParser()
         self.cp.read_dict(_VALORI_DEFAULT)
         if CONFIG_FILE.exists():
@@ -135,33 +135,43 @@ class Config:
         return self.cp.getint("opzioni", "intervallo_sec")
 
     def get_ultimo_id(self):
-        return self.cp.getint("stato", "ultimo_id")
+        with self.lock:
+            return self.cp.getint("stato", "ultimo_id")
 
     def set_ultimo_id(self, valore):
-        self.cp["stato"]["ultimo_id"] = str(valore)
-        self.save()
+        with self.lock:
+            self.cp["stato"]["ultimo_id"] = str(valore)
+            self.save()
 
     def set_segui_sagra_ini(self, attivo):
-        self.cp["database"]["segui_sagra_ini"] = "true" if attivo else "false"
+        with self.lock:
+            self.cp["database"]["segui_sagra_ini"] = "true" if attivo else "false"
 
     def set_stampante(self, nome):
-        self.cp["stampante"]["nome"] = nome
+        with self.lock:
+            self.cp["stampante"]["nome"] = nome
 
     def set_modalita_stampa(self, modalita):
-        self.cp["stampante"]["modalita"] = modalita
+        with self.lock:
+            self.cp["stampante"]["modalita"] = modalita
 
     def set_log_attivo(self, attivo):
-        self.cp["opzioni"]["log_attivo"] = "true" if attivo else "false"
+        with self.lock:
+            self.cp["opzioni"]["log_attivo"] = "true" if attivo else "false"
 
     def set_talloncini_attivi(self, attivi):
-        self.cp["opzioni"]["talloncini_attivi"] = "true" if attivi else "false"
+        with self.lock:
+            self.cp["opzioni"]["talloncini_attivi"] = "true" if attivi else "false"
 
     def set_reparto_appoggio(self, reparto):
-        self.cp["articoli"]["reparto_appoggio"] = reparto
+        with self.lock:
+            self.cp["articoli"]["reparto_appoggio"] = reparto
 
     def set_ignora_cassa_veloce(self, attivo):
-        self.cp["opzioni"]["ignora_cassa_veloce"] = "true" if attivo else "false"
+        with self.lock:
+            self.cp["opzioni"]["ignora_cassa_veloce"] = "true" if attivo else "false"
 
     def set_articoli(self, ids, nomi):
-        self.cp["articoli"]["ids"] = ",".join(map(str, ids))
-        self.cp["articoli"]["nomi"] = ", ".join(nomi)
+        with self.lock:
+            self.cp["articoli"]["ids"] = ",".join(map(str, ids))
+            self.cp["articoli"]["nomi"] = ", ".join(nomi)
