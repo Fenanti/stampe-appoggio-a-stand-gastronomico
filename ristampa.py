@@ -50,7 +50,8 @@ def ristampa_ordine(cfg, numero: int):
             log(f"Ristampa: {len(ordini)} ordini con progressivo {numero}; "
                 f"uso il piu' recente (id {ordine['id']}, serata {ordine['serata']}).")
 
-        descrizioni = _descrizioni_selezionate(db, cfg.articoli_ids)
+        ids_set = set(cfg.articoli_ids)
+        descrizioni = set() if mappa["art"] else _descrizioni_selezionate(db, ids_set)
         base = mappa.get("base")
         sql = (f"SELECT {mappa['desc']} AS d, {mappa['qta']} AS q, "
                f"{base if base else 'NULL'} AS b, "
@@ -60,7 +61,7 @@ def ristampa_ordine(cfg, numero: int):
         stampati = 0
         for r in db.query(sql, (ordine["id"],)):
             if mappa["art"]:
-                colpito = r["a"] in cfg.articoli_ids
+                colpito = r["a"] in ids_set
             else:
                 colpito = r["d"] in descrizioni or bool(r["b"] and r["b"] in descrizioni)
             if not colpito:

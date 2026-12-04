@@ -59,18 +59,13 @@ class Config:
         if CONFIG_FILE.exists():
             self.cp.read(CONFIG_FILE, encoding="utf-8")
 
-        # Difesa: INI vecchi scritti prima dell'introduzione di queste chiavi.
-        if "modalita" not in self.cp["stampante"]:
-            self.cp["stampante"]["modalita"] = "driver"
-        if "log_attivo" not in self.cp["opzioni"]:
-            self.cp["opzioni"]["log_attivo"] = "true"
-        if "talloncini_attivi" not in self.cp["opzioni"]:
-            self.cp["opzioni"]["talloncini_attivi"] = "true"
-        if "segui_sagra_ini" not in self.cp["database"]:
-            self.cp["database"]["segui_sagra_ini"] = "true"
-
+        self._articoli_ids_cache = self._parse_articoli_ids()
         self._allinea_url()
         set_attivo(self.log_attivo)
+
+    def _parse_articoli_ids(self) -> tuple[int, ...]:
+        raw = self.cp["articoli"]["ids"]
+        return tuple(int(x) for x in raw.split(",") if x.strip().isdigit())
 
     def _allinea_url(self):
         """sagra.ini comanda: se contiene database_url, quella vince."""
@@ -96,43 +91,53 @@ class Config:
 
     @property
     def url(self):
-        return self.cp["database"]["url"]
+        with self.lock:
+            return self.cp["database"]["url"]
 
     @property
     def segui_sagra_ini(self):
-        return self.cp.getboolean("database", "segui_sagra_ini")
+        with self.lock:
+            return self.cp.getboolean("database", "segui_sagra_ini")
 
     @property
     def stampante(self):
-        return self.cp["stampante"]["nome"]
+        with self.lock:
+            return self.cp["stampante"]["nome"]
 
     @property
     def modalita_stampa(self):
-        return self.cp["stampante"]["modalita"]
+        with self.lock:
+            return self.cp["stampante"]["modalita"]
 
     @property
     def log_attivo(self):
-        return self.cp.getboolean("opzioni", "log_attivo")
+        with self.lock:
+            return self.cp.getboolean("opzioni", "log_attivo")
 
     @property
     def talloncini_attivi(self):
-        return self.cp.getboolean("opzioni", "talloncini_attivi")
+        with self.lock:
+            return self.cp.getboolean("opzioni", "talloncini_attivi")
 
     @property
     def reparto_appoggio(self):
-        return self.cp["articoli"]["reparto_appoggio"]
+        with self.lock:
+            return self.cp["articoli"]["reparto_appoggio"]
 
     @property
     def articoli_ids(self):
-        return [int(x) for x in self.cp["articoli"]["ids"].split(",") if x.strip().isdigit()]
+        with self.lock:
+            return self._articoli_ids_cache
 
     @property
     def ignora_cassa_veloce(self):
-        return self.cp.getboolean("opzioni", "ignora_cassa_veloce")
+        with self.lock:
+            return self.cp.getboolean("opzioni", "ignora_cassa_veloce")
 
     @property
     def intervallo(self):
-        return self.cp.getint("opzioni", "intervallo_sec")
+        with self.lock:
+            return self.cp.getint("opzioni", "intervallo_sec")
 
     def get_ultimo_id(self):
         with self.lock:
@@ -173,5 +178,7 @@ class Config:
 
     def set_articoli(self, ids, nomi):
         with self.lock:
-            self.cp["articoli"]["ids"] = ",".join(map(str, ids))
+            ids_tupla = tuple(int(x) for x in ids)
+            self.cp["articoli"]["ids"] = ",".join(map(str, ids_tupla))
             self.cp["articoli"]["nomi"] = ", ".join(nomi)
+            self._articoli_ids_cache = ids_tupla

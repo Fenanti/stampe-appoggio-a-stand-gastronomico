@@ -174,8 +174,11 @@ def _passo_griglia(dc, colonne: int, utile: int, altezza_partenza: int, fixed: i
 
 def stampa_testo_via_driver(nome_stampante: str, testo: str) -> None:
     """Documento multi-riga incolonnato, con paginazione sull'area stampabile."""
-    righe = testo.splitlines()
-    colonne = max((_colonne_riga(r) for r in righe), default=32)
+    righe_seg = [_segmenti(r) for r in testo.splitlines()]
+    colonne = max(
+        (sum(len(t) * (2 if g else 1) for t, g in segs) for segs in righe_seg),
+        default=32,
+    )
     colonne = max(1, colonne)
     fixed = getattr(win32con, "FIXED_PITCH", 1) | getattr(win32con, "FF_MODERN", 48)
 
@@ -208,8 +211,7 @@ def stampa_testo_via_driver(nome_stampante: str, testo: str) -> None:
         })
 
         y = margine
-        for riga in righe:
-            segmenti = _segmenti(riga)
+        for segmenti in righe_seg:
             alta = any(grande for _, grande in segmenti)
             passo_riga = interlinea * 2 if alta else interlinea
             if y + passo_riga > altezza_pagina - margine:

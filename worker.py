@@ -54,7 +54,8 @@ class Worker(threading.Thread):
         return {r["descrizione"] for r in righe}
 
     def _ciclo(self):
-        if not self.tab or not self.cfg.stampante or not self.cfg.articoli_ids:
+        articoli_ids = self.cfg.articoli_ids
+        if not self.tab or not self.cfg.stampante or not articoli_ids:
             return
 
         max_id = self._max_ordine()
@@ -97,23 +98,31 @@ class Worker(threading.Thread):
             self.config_precedente = firma_attuale
             return
 
+        # Nessun ordine nuovo: evitiamo query inutili su articoli e ordini.
+        if max_id == ultimo:
+            return
+
         # Qui siamo in condizioni normali:
         # configurazione stabile, quindi processiamo solo ordini nuovi.
-        descrizioni = self._descrizioni_selezionate()
+        ids_set = set(articoli_ids)
+        descrizioni = set() if self.map["art"] else self._descrizioni_selezionate()
 
         for ordine in self.db.query(
             "SELECT id, progressivo, stampa_veloce FROM ordini WHERE id > ? ORDER BY id",
             (ultimo,),
         ):
-            self.processa(ordine, descrizioni)
+            self.processa(ordine, descrizioni, ids_set)
             self.cfg.set_ultimo_id(ordine["id"])
             self.stats["ultimo_ordine"] = ordine["progressivo"]
 
-    def processa(self, ordine, descrizioni):
+    def processa(self, ordine, descrizioni, ids_set=None):
         if not self.cfg.talloncini_attivi:
             return
         if ordine["stampa_veloce"] and self.cfg.ignora_cassa_veloce:
             return
+
+        if ids_set is None:
+            ids_set = set(self.cfg.articoli_ids)
 
         base = self.map.get("base")
 
@@ -127,7 +136,7 @@ class Worker(threading.Thread):
 
         for r in self.db.query(sql, (ordine["id"],)):
             if self.map["art"]:
-                colpito = r["a"] in self.cfg.articoli_ids
+                colpito = r["a"] in ids_set
             else:
                 colpito = r["d"] in descrizioni or bool(r["b"] and r["b"] in descrizioni)
 

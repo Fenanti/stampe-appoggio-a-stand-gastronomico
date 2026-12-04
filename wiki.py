@@ -866,6 +866,9 @@ def _testo_sezione(sezione):
     return " ".join(parti).lower()
 
 
+_TESTI_SEZIONI = [_testo_sezione(s) for s in SEZIONI]
+
+
 class WikiWindow(ctk.CTkToplevel):
     """Manuale operativo: indice a sinistra, contenuto a destra, ricerca in alto."""
 
@@ -884,6 +887,8 @@ class WikiWindow(ctk.CTkToplevel):
         self._indice = list(range(len(SEZIONI)))
         self._corrente = 0
         self._bottoni = {}
+        self._fonts = {}
+        self._ultima_query = ""
 
         self._build_header()
         self._build_body()
@@ -902,6 +907,11 @@ class WikiWindow(ctk.CTkToplevel):
         self.after(220, self._centra)
         self.after(250, self.lift)
         self.after(280, self.focus_force)
+
+    def _f(self, chiave, **kw):
+        if chiave not in self._fonts:
+            self._fonts[chiave] = ctk.CTkFont(**kw)
+        return self._fonts[chiave]
 
     # ------------------------------ geometria ------------------------------
     def _centra(self):
@@ -923,30 +933,30 @@ class WikiWindow(ctk.CTkToplevel):
         testi.pack(side="left", padx=12, pady=6)
         ctk.CTkLabel(
             testi, text="MANUALE D'USO",
-            font=ctk.CTkFont(size=17, weight="bold"), text_color=PALETTE["amber"],
+            font=self._f("titolo", size=17, weight="bold"), text_color=PALETTE["amber"],
         ).pack(anchor="w")
         ctk.CTkLabel(
             testi, text="Guida operativa per il servizio di sagra",
-            font=ctk.CTkFont(size=11), text_color=PALETTE["muted"],
+            font=self._f("s11", size=11), text_color=PALETTE["muted"],
         ).pack(anchor="w")
 
         ctk.CTkButton(
             head, text="✕", width=30, height=28, corner_radius=8,
             fg_color=PALETTE["overlay"], hover_color=PALETTE["red"],
-            text_color=PALETTE["paper"], font=ctk.CTkFont(size=13, weight="bold"),
+            text_color=PALETTE["paper"], font=self._f("x", size=13, weight="bold"),
             command=self.destroy,
         ).pack(side="right", padx=(6, 12), pady=6)
 
         self.entry_cerca = ctk.CTkEntry(
             head, width=196, height=28, placeholder_text="Cerca nel manuale...",
-            font=ctk.CTkFont(size=11),
+            font=self._f("s11", size=11),
         )
         self.entry_cerca.pack(side="right", padx=6, pady=6)
         self.entry_cerca.bind("<KeyRelease>", lambda e: self._cerca())
 
         self.lbl_risultati = ctk.CTkLabel(
             head, text=f"{len(SEZIONI)} capitoli",
-            font=ctk.CTkFont(size=10, weight="bold"), text_color=PALETTE["blue"],
+            font=self._f("b10", size=10, weight="bold"), text_color=PALETTE["blue"],
         )
         self.lbl_risultati.pack(side="right", padx=6)
 
@@ -960,7 +970,7 @@ class WikiWindow(ctk.CTkToplevel):
         lato.pack(side="left", fill="y", padx=(0, 6))
         lato.pack_propagate(False)
         ctk.CTkLabel(
-            lato, text="INDICE", font=ctk.CTkFont(size=10, weight="bold"),
+            lato, text="INDICE", font=self._f("b10", size=10, weight="bold"),
             text_color=PALETTE["muted"],
         ).pack(anchor="w", padx=12, pady=(10, 4))
 
@@ -982,18 +992,18 @@ class WikiWindow(ctk.CTkToplevel):
 
         ctk.CTkLabel(
             foot, text="Ctrl+F cerca · PagSu/PagGiù cambia capitolo · Esc chiude",
-            font=ctk.CTkFont(size=10), text_color=PALETTE["muted"],
+            font=self._f("s10", size=10), text_color=PALETTE["muted"],
         ).pack(side="left", padx=12, pady=7)
 
         ctk.CTkButton(
             foot, text="Chiudi", width=78, height=28,
-            font=ctk.CTkFont(size=11), command=self.destroy,
+            font=self._f("s11", size=11), command=self.destroy,
         ).pack(side="right", padx=(6, 12), pady=6)
 
         self.btn_next = ctk.CTkButton(
             foot, text="Successivo ▸", width=106, height=28,
             fg_color=PALETTE["overlay"], hover_color=PALETTE["amber_deep"],
-            text_color=PALETTE["paper"], font=ctk.CTkFont(size=11),
+            text_color=PALETTE["paper"], font=self._f("s11", size=11),
             command=lambda: self._passo(1),
         )
         self.btn_next.pack(side="right", padx=3, pady=6)
@@ -1001,13 +1011,13 @@ class WikiWindow(ctk.CTkToplevel):
         self.btn_prev = ctk.CTkButton(
             foot, text="◂ Precedente", width=106, height=28,
             fg_color=PALETTE["overlay"], hover_color=PALETTE["amber_deep"],
-            text_color=PALETTE["paper"], font=ctk.CTkFont(size=11),
+            text_color=PALETTE["paper"], font=self._f("s11", size=11),
             command=lambda: self._passo(-1),
         )
         self.btn_prev.pack(side="right", padx=3, pady=6)
 
         self.lbl_posizione = ctk.CTkLabel(
-            foot, text="", font=ctk.CTkFont(size=10, weight="bold"),
+            foot, text="", font=self._f("b10", size=10, weight="bold"),
             text_color=PALETTE["amber"],
         )
         self.lbl_posizione.pack(side="right", padx=8)
@@ -1021,7 +1031,7 @@ class WikiWindow(ctk.CTkToplevel):
         if not self._indice:
             ctk.CTkLabel(
                 self.nav, text="Nessun capitolo\ncorrisponde alla ricerca.",
-                font=ctk.CTkFont(size=11), text_color=PALETTE["muted"], justify="left",
+                font=self._f("s11", size=11), text_color=PALETTE["muted"], justify="left",
             ).pack(anchor="w", padx=8, pady=10)
             return
 
@@ -1030,7 +1040,7 @@ class WikiWindow(ctk.CTkToplevel):
                 self.nav, text=f"{numero:02d}  {SEZIONI[idx]['titolo']}",
                 anchor="w", height=30, corner_radius=6,
                 fg_color="transparent", hover_color=PALETTE["overlay"],
-                text_color=PALETTE["muted"], font=ctk.CTkFont(size=11),
+                text_color=PALETTE["muted"], font=self._f("s11", size=11),
                 command=lambda i=idx: self._mostra(i),
             )
             btn.pack(fill="x", padx=2, pady=2)
@@ -1042,14 +1052,18 @@ class WikiWindow(ctk.CTkToplevel):
             btn.configure(
                 fg_color=PALETTE["amber_deep"] if attivo else "transparent",
                 text_color=PALETTE["paper"] if attivo else PALETTE["muted"],
-                font=ctk.CTkFont(size=11, weight="bold" if attivo else "normal"),
+                font=self._f("b11" if attivo else "s11", size=11,
+                             weight="bold" if attivo else "normal"),
             )
 
     def _cerca(self):
         query = self.entry_cerca.get().strip().lower()
+        if query == self._ultima_query:
+            return
+        self._ultima_query = query
         if query:
             self._indice = [
-                i for i, s in enumerate(SEZIONI) if query in _testo_sezione(s)
+                i for i, testo in enumerate(_TESTI_SEZIONI) if query in testo
             ]
         else:
             self._indice = list(range(len(SEZIONI)))
@@ -1069,7 +1083,7 @@ class WikiWindow(ctk.CTkToplevel):
         self._svuota()
         ctk.CTkLabel(
             self.contenuto, text="Nessun risultato",
-            font=ctk.CTkFont(size=16, weight="bold"), text_color=PALETTE["amber"],
+            font=self._f("b16", size=16, weight="bold"), text_color=PALETTE["amber"],
         ).pack(anchor="w", pady=(6, 4))
         ctk.CTkLabel(
             self.contenuto,
@@ -1078,7 +1092,7 @@ class WikiWindow(ctk.CTkToplevel):
                 "Prova con una parola più corta: taglio, stampante, ristampa, rotolo, "
                 "chiusura, log."
             ),
-            font=ctk.CTkFont(size=12), text_color=PALETTE["muted"],
+            font=self._f("s12", size=12), text_color=PALETTE["muted"],
             wraplength=self.LARGHEZZA_TESTO, justify="left",
         ).pack(anchor="w")
         self.lbl_posizione.configure(text="0 / 0")
@@ -1104,12 +1118,12 @@ class WikiWindow(ctk.CTkToplevel):
 
         ctk.CTkLabel(
             self.contenuto, text=sezione["titolo"],
-            font=ctk.CTkFont(size=19, weight="bold"), text_color=PALETTE["amber"],
+            font=self._f("b19", size=19, weight="bold"), text_color=PALETTE["amber"],
             wraplength=self.LARGHEZZA_TESTO, justify="left",
         ).pack(anchor="w", pady=(2, 0))
         ctk.CTkLabel(
             self.contenuto, text=sezione["breve"],
-            font=ctk.CTkFont(size=11), text_color=PALETTE["muted"],
+            font=self._f("s11", size=11), text_color=PALETTE["muted"],
             wraplength=self.LARGHEZZA_TESTO, justify="left",
         ).pack(anchor="w", pady=(0, 8))
         ctk.CTkFrame(
@@ -1137,7 +1151,7 @@ class WikiWindow(ctk.CTkToplevel):
     def _blocco(self, tipo, corpo):
         if tipo == "p":
             ctk.CTkLabel(
-                self.contenuto, text=corpo, font=ctk.CTkFont(size=12),
+                self.contenuto, text=corpo, font=self._f("s12", size=12),
                 text_color=PALETTE["paper"],
                 wraplength=self.LARGHEZZA_TESTO, justify="left",
             ).pack(anchor="w", pady=(0, 8))
@@ -1145,7 +1159,7 @@ class WikiWindow(ctk.CTkToplevel):
         elif tipo == "h":
             ctk.CTkLabel(
                 self.contenuto, text=corpo,
-                font=ctk.CTkFont(size=13, weight="bold"), text_color=PALETTE["blue"],
+                font=self._f("b13", size=13, weight="bold"), text_color=PALETTE["blue"],
                 wraplength=self.LARGHEZZA_TESTO, justify="left",
             ).pack(anchor="w", pady=(6, 4))
 
@@ -1154,11 +1168,11 @@ class WikiWindow(ctk.CTkToplevel):
                 riga = ctk.CTkFrame(self.contenuto, fg_color="transparent")
                 riga.pack(fill="x", pady=1)
                 ctk.CTkLabel(
-                    riga, text="▸", font=ctk.CTkFont(size=12, weight="bold"),
+                    riga, text="▸", font=self._f("b12", size=12, weight="bold"),
                     text_color=PALETTE["amber"], width=16,
                 ).pack(side="left", anchor="n")
                 ctk.CTkLabel(
-                    riga, text=voce, font=ctk.CTkFont(size=12),
+                    riga, text=voce, font=self._f("s12", size=12),
                     text_color=PALETTE["paper"],
                     wraplength=self.LARGHEZZA_TESTO - 22, justify="left",
                 ).pack(side="left", fill="x", expand=True)
@@ -1170,10 +1184,10 @@ class WikiWindow(ctk.CTkToplevel):
                 ctk.CTkLabel(
                     riga, text=str(numero), width=22, height=22, corner_radius=11,
                     fg_color=PALETTE["amber_deep"], text_color=PALETTE["paper"],
-                    font=ctk.CTkFont(size=11, weight="bold"),
+                    font=self._f("b11", size=11, weight="bold"),
                 ).pack(side="left", anchor="n", padx=(0, 6))
                 ctk.CTkLabel(
-                    riga, text=voce, font=ctk.CTkFont(size=12),
+                    riga, text=voce, font=self._f("s12", size=12),
                     text_color=PALETTE["paper"],
                     wraplength=self.LARGHEZZA_TESTO - 30, justify="left",
                 ).pack(side="left", fill="x", expand=True)
@@ -1184,12 +1198,12 @@ class WikiWindow(ctk.CTkToplevel):
                     self.contenuto, fg_color=PALETTE["surface2"], corner_radius=6)
                 card.pack(fill="x", pady=2)
                 ctk.CTkLabel(
-                    card, text=chiave, font=ctk.CTkFont(size=12, weight="bold"),
+                    card, text=chiave, font=self._f("b12", size=12, weight="bold"),
                     text_color=PALETTE["amber"],
                     wraplength=self.LARGHEZZA_TESTO - 24, justify="left",
                 ).pack(anchor="w", padx=10, pady=(6, 0))
                 ctk.CTkLabel(
-                    card, text=valore, font=ctk.CTkFont(size=11),
+                    card, text=valore, font=self._f("s11", size=11),
                     text_color=PALETTE["paper"],
                     wraplength=self.LARGHEZZA_TESTO - 24, justify="left",
                 ).pack(anchor="w", padx=10, pady=(0, 6))
@@ -1203,18 +1217,18 @@ class WikiWindow(ctk.CTkToplevel):
             barra = ctk.CTkFrame(box, fg_color="transparent")
             barra.pack(fill="x", padx=8, pady=(6, 0))
             ctk.CTkLabel(
-                barra, text="ESEMPIO", font=ctk.CTkFont(size=9, weight="bold"),
+                barra, text="ESEMPIO", font=self._f("b9", size=9, weight="bold"),
                 text_color=PALETTE["muted"],
             ).pack(side="left")
             btn = ctk.CTkButton(
                 barra, text="Copia", width=58, height=22, corner_radius=6,
                 fg_color=PALETTE["overlay"], hover_color=PALETTE["amber_deep"],
-                text_color=PALETTE["paper"], font=ctk.CTkFont(size=10),
+                text_color=PALETTE["paper"], font=self._f("s10", size=10),
             )
             btn.configure(command=lambda t=corpo, b=btn: self._copia(t, b))
             btn.pack(side="right")
             ctk.CTkLabel(
-                box, text=corpo, font=ctk.CTkFont(family="Consolas", size=11),
+                box, text=corpo, font=self._f("m11", family="Consolas", size=11),
                 text_color=PALETTE["green"], justify="left", anchor="w",
                 wraplength=self.LARGHEZZA_TESTO - 24,
             ).pack(fill="x", padx=10, pady=(2, 8))
@@ -1231,7 +1245,7 @@ class WikiWindow(ctk.CTkToplevel):
     def _blocco_ticket(self, dati):
         """Anteprima dei talloncini su carta termica: il soggetto del programma."""
         ctk.CTkLabel(
-            self.contenuto, text=dati["caption"], font=ctk.CTkFont(size=11),
+            self.contenuto, text=dati["caption"], font=self._f("s11", size=11),
             text_color=PALETTE["muted"],
             wraplength=self.LARGHEZZA_TESTO, justify="left",
         ).pack(anchor="w", pady=(2, 6))
@@ -1247,23 +1261,23 @@ class WikiWindow(ctk.CTkToplevel):
             scontrino.pack(side="left", padx=(0, 8))
             ctk.CTkLabel(
                 scontrino, text="- - - - - - - - - - - -",
-                font=ctk.CTkFont(family="Consolas", size=9),
+                font=self._f("m9", family="Consolas", size=9),
                 text_color=PALETTE["muted"],
             ).pack(padx=8, pady=(6, 2))
             ctk.CTkLabel(
                 scontrino, text=righe[0],
-                font=ctk.CTkFont(family="Consolas", size=13, weight="bold"),
+                font=self._f("mb13", family="Consolas", size=13, weight="bold"),
                 text_color=PALETTE["ink"],
             ).pack(padx=8)
             for riga in righe[1:]:
                 ctk.CTkLabel(
                     scontrino, text=riga,
-                    font=ctk.CTkFont(family="Consolas", size=11),
+                    font=self._f("m11", family="Consolas", size=11),
                     text_color=PALETTE["ink"],
                 ).pack(padx=8)
             ctk.CTkLabel(
                 scontrino, text="- - - - - - - - - - - -",
-                font=ctk.CTkFont(family="Consolas", size=9),
+                font=self._f("m9", family="Consolas", size=9),
                 text_color=PALETTE["muted"],
             ).pack(padx=8, pady=(2, 6))
 
@@ -1274,11 +1288,11 @@ class WikiWindow(ctk.CTkToplevel):
         )
         box.pack(fill="x", pady=(2, 8))
         ctk.CTkLabel(
-            box, text=etichetta, font=ctk.CTkFont(size=9, weight="bold"),
+            box, text=etichetta, font=self._f("b9", size=9, weight="bold"),
             text_color=colore,
         ).pack(anchor="w", padx=10, pady=(6, 0))
         ctk.CTkLabel(
-            box, text=testo, font=ctk.CTkFont(size=11),
+            box, text=testo, font=self._f("s11", size=11),
             text_color=PALETTE["paper"],
             wraplength=self.LARGHEZZA_TESTO - 24, justify="left",
         ).pack(anchor="w", padx=10, pady=(0, 8))

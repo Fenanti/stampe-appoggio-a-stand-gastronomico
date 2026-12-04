@@ -1,9 +1,12 @@
-"""Riepilogo chiusura serata: totali incasso e distinta articoli per categoria.
+"""Riepilogo chiusura: totali incasso e distinta articoli per categoria.
 
-Layout a tre colonne di larghezza fissa (descrizione / quantita' / importo),
-pensato per stampanti termiche: 42 colonne su carta 80 mm, 32 su carta 58 mm.
-Periodo e incasso sono marcati per la stampa in grassetto a doppia dimensione
-e vengono centrati nella larghezza utile.
+Due criteri di raggruppamento, selezionabili dall'interfaccia:
+  - Giorno: la data reale dell'ordine (colonna data). Separa 30/11, 01/12, 02/12.
+  - Serata: la sessione di cassa del gestionale (colonna serata), che puo'
+    accorpare piu' giorni se non e' stata eseguita la fine giornata.
+Distinta e riepilogo usano sempre lo stesso criterio, cosi' i numeri tornano.
+
+Layout di stampa a tre colonne fisse: 42 su carta 80 mm, 32 su carta 58 mm.
 """
 from dataclasses import dataclass
 
@@ -11,8 +14,6 @@ from database import DB
 from logger import log
 from stampante import SEGNA_GRANDE, SEGNA_NORMALE
 
-# 42 = carta 80 mm (valore prudente, valido su tutte le termiche 80 mm).
-# 32 = carta 58 mm. 48 = 80 mm, solo se la tua stampante non va a capo.
 LARGHEZZA_DEFAULT = 42
 
 
@@ -31,22 +32,38 @@ class ArticoloVenduto:
     categoria: str = "Altro"
 
 
-def fetch_riepilogo_serate(db: DB) -> list[SerataRiepilogo]:
-    """Recupera tutte le serate con totale incasso e numero ordini."""
+def _chiave_data(db: DB, per_giorno: bool):
+    """Espressione SQL del giorno, normalizzata a AAAA-MM-GG."""
+    preferiti = ("data", "serata") if per_giorno else ("serata", "data")
+    reali = db.colonne_reali("ordini")
+    sorgente = next((n for n in preferiti if n in reali), None)
+    return db.giorno_sql("ordini", alias="o", preferenza=preferiti), sorgente
+
+
+def criteri_disponibili(db: DB) -> dict:
+    """Quali colonne data il gestionale mette a disposizione."""
+    reali = db.colonne_reali("ordini")
+    return {"giorno": "data" in reali, "serata": "serata" in reali}
+
+
+def fetch_riepilogo_serate(db: DB, per_giorno: bool = True) -> list[SerataRiepilogo]:
+    """Totali incasso e numero ordini per giorno o per serata."""
+    chiave, sorgente = _chiave_data(db, per_giorno)
+    pagato = db.col("ordini", "totalePagato")
     try:
         righe = db.query(
-            "SELECT CAST(serata AS TEXT) AS serata, "
-            "SUM(totalePagato) AS totale, COUNT(*) AS ordini "
-            "FROM ordini WHERE serata IS NOT NULL "
-            "GROUP BY CAST(serata AS TEXT) ORDER BY serata DESC"
+            f"SELECT {chiave} AS giornata, "
+            f"SUM(o.{pagato}) AS totale, COUNT(*) AS ordini "
+            f"FROM ordini o WHERE {chiave} IS NOT NULL "
+            f"GROUP BY {chiave} ORDER BY giornata DESC"
         )
     except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
-        log(f"Errore caricamento serate: {err}")
+        log(f"Errore caricamento giornate ({sorgente}): {err}")
         return []
 
     return [
         SerataRiepilogo(
-            data_serata=r["serata"] or "Sconosciuta",
+            data_serata=r["giornata"] or "Sconosciuta",
             totale_incasso=float(r["totale"] or 0),
             numero_ordini=int(r["ordini"] or 0),
         )
@@ -54,42 +71,7 @@ def fetch_riepilogo_serate(db: DB) -> list[SerataRiepilogo]:
     ]
 
 
-def fetch_articoli_venduti(db: DB, pattern: str = "") -> list[ArticoloVenduto]:
-    """Articoli venduti aggregati per categoria e descrizione.
-
-    righe_articoli viene ridotta a UN record per riga prima del JOIN: se una
-    riga ha piu' articoli (ingredienti, varianti) il JOIN diretto moltiplicherebbe
-    quantita' e importi. Il record rappresentativo e' quello con posizione minore,
-    cioe' l'articolo principale della riga.
-    """
-    like_pattern = f"{pattern}%" if pattern else "%"
-    try:
-        righe = db.query(
-            "WITH dettaglio AS ("
-            "  SELECT id_riga, desc_tipologia, pos_tipologia, posizione, prezzo, "
-            "         ROW_NUMBER() OVER (PARTITION BY id_riga "
-            "             ORDER BY COALESCE(posizione, 999999), id) AS rn "
-            "  FROM righe_articoli"
-            ") "
-            "SELECT r.descrizione, "
-            "COALESCE(NULLIF(TRIM(d.desc_tipologia), ''), 'Altro') AS categoria, "
-            "MIN(COALESCE(d.pos_tipologia, 999999)) AS pos_cat, "
-            "MIN(COALESCE(d.posizione, 999999)) AS pos_art, "
-            "SUM(r.quantita) AS qta_tot, "
-            "SUM(r.quantita * COALESCE(d.prezzo, 0)) AS tot_euro "
-            "FROM righe r "
-            "JOIN ordini o ON r.id_ordine = o.id "
-            "LEFT JOIN dettaglio d ON d.id_riga = r.id AND d.rn = 1 "
-            "WHERE CAST(o.serata AS TEXT) LIKE ? "
-            "GROUP BY r.descrizione, "
-            "COALESCE(NULLIF(TRIM(d.desc_tipologia), ''), 'Altro') "
-            "ORDER BY pos_cat ASC, categoria ASC, pos_art ASC, r.descrizione ASC",
-            (like_pattern,),
-        )
-    except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
-        log(f"Errore caricamento distinta: {err}")
-        return []
-
+def _righe_to_articoli(righe) -> list[ArticoloVenduto]:
     return [
         ArticoloVenduto(
             descrizione=r["descrizione"] or "Articolo",
@@ -101,28 +83,115 @@ def fetch_articoli_venduti(db: DB, pattern: str = "") -> list[ArticoloVenduto]:
     ]
 
 
+def _distinta_con_categorie(db: DB, chiave: str, like_pattern: str):
+    """Distinta da righe_articoli: categoria e prezzo del dettaglio riga.
+
+    Il dettaglio viene ridotto a UN record per riga prima del JOIN: con piu'
+    articoli sulla stessa riga (ingredienti, varianti) il JOIN diretto
+    moltiplicherebbe quantita' e importi.
+    """
+    r_id = db.col("righe", "id")
+    r_ord = db.col("righe", "id_ordine")
+    r_desc = db.col("righe", "descrizione")
+    r_qta = db.col("righe", "quantita")
+    o_id = db.col("ordini", "id")
+    a_id = db.col("righe_articoli", "id")
+    a_riga = db.col("righe_articoli", "id_riga")
+    a_cat = db.col("righe_articoli", "desc_tipologia")
+    a_pcat = db.col("righe_articoli", "pos_tipologia")
+    a_pos = db.col("righe_articoli", "posizione")
+    a_prezzo = db.col("righe_articoli", "prezzo")
+
+    return db.query(
+        "WITH dettaglio AS ("
+        f"  SELECT {a_riga} AS id_riga, {a_cat} AS desc_tipologia, "
+        f"         {a_pcat} AS pos_tipologia, {a_pos} AS posizione, "
+        f"         {a_prezzo} AS prezzo, "
+        f"         ROW_NUMBER() OVER (PARTITION BY {a_riga} "
+        f"             ORDER BY COALESCE({a_pos}, 999999), {a_id}) AS rn "
+        "  FROM righe_articoli"
+        ") "
+        f"SELECT {r_desc} AS descrizione, "
+        "COALESCE(NULLIF(TRIM(d.desc_tipologia), ''), 'Altro') AS categoria, "
+        "MIN(COALESCE(d.pos_tipologia, 999999)) AS pos_cat, "
+        "MIN(COALESCE(d.posizione, 999999)) AS pos_art, "
+        f"SUM(r.{r_qta}) AS qta_tot, "
+        f"SUM(r.{r_qta} * COALESCE(d.prezzo, 0)) AS tot_euro "
+        "FROM righe r "
+        f"JOIN ordini o ON r.{r_ord} = o.{o_id} "
+        f"LEFT JOIN dettaglio d ON d.id_riga = r.{r_id} AND d.rn = 1 "
+        f"WHERE {chiave} LIKE ? "
+        "GROUP BY descrizione, categoria "
+        "ORDER BY pos_cat ASC, categoria ASC, pos_art ASC, descrizione ASC",
+        (like_pattern,),
+    )
+
+
+def _distinta_base(db: DB, chiave: str, like_pattern: str):
+    """Ripiego sul listino articoli, pre-aggregato per descrizione."""
+    r_ord = db.col("righe", "id_ordine")
+    r_desc = db.col("righe", "descrizione")
+    r_qta = db.col("righe", "quantita")
+    o_id = db.col("ordini", "id")
+
+    listino = db.colonne_reali("articoli")
+    a_desc = db.col("articoli", "descrizione")
+    prezzo = db.col("articoli", "prezzo") if "prezzo" in listino else "0"
+    cat_reale = next((nome for chiave_c, nome in listino.items()
+                      if chiave_c in ("desc_tipologia", "tipologia",
+                                      "desc_categoria", "categoria")), None)
+    categoria = db.quot(cat_reale) if cat_reale else "'Altro'"
+
+    return db.query(
+        "WITH listino AS ("
+        f"  SELECT {a_desc} AS descrizione, MIN({prezzo}) AS prezzo, "
+        f"         MIN({categoria}) AS categoria "
+        f"  FROM articoli GROUP BY {a_desc}"
+        ") "
+        f"SELECT {r_desc} AS descrizione, "
+        "COALESCE(NULLIF(TRIM(l.categoria), ''), 'Altro') AS categoria, "
+        f"SUM(r.{r_qta}) AS qta_tot, "
+        f"SUM(r.{r_qta} * COALESCE(l.prezzo, 0)) AS tot_euro "
+        "FROM righe r "
+        f"JOIN ordini o ON r.{r_ord} = o.{o_id} "
+        f"LEFT JOIN listino l ON l.descrizione = r.{r_desc} "
+        f"WHERE {chiave} LIKE ? "
+        "GROUP BY descrizione, categoria "
+        "ORDER BY categoria ASC, descrizione ASC",
+        (like_pattern,),
+    )
+
+
+def fetch_articoli_venduti(db: DB, pattern: str = "",
+                           per_giorno: bool = True) -> list[ArticoloVenduto]:
+    """Articoli venduti nel periodo, con lo stesso criterio del riepilogo."""
+    like_pattern = f"{pattern}%" if pattern else "%"
+    chiave, _ = _chiave_data(db, per_giorno)
+
+    if db.colonne_reali("righe_articoli"):
+        try:
+            return _righe_to_articoli(_distinta_con_categorie(db, chiave, like_pattern))
+        except Exception as err:  # noqa: BLE001 - si prova il ripiego sul listino
+            log(f"Distinta da righe_articoli non riuscita, uso il listino: {err}")
+
+    try:
+        return _righe_to_articoli(_distinta_base(db, chiave, like_pattern))
+    except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
+        log(f"Errore caricamento distinta: {err}")
+        return []
+
+
 def costruisci_layout_stampa(
     data: str,
     totale: float,
     articoli: list[ArticoloVenduto],
     larghezza: int = LARGHEZZA_DEFAULT,
+    titolo: str = "TOTALI SERATA",
 ) -> str:
-    """Testo per termica, tre colonne fisse: DESCRIZIONE | QTA | TOTALE.
-
-    Le larghezze dei campi numerici sono costanti: e' questo che tiene le
-    colonne allineate. Un blocco unico 'x10 40EUR' di larghezza variabile,
-    invece, sposta il confine a ogni riga.
-
-    PERIODO e INCASSO viaggiano marcati: il renderer li stampa in grassetto a
-    doppia larghezza e altezza, quindi occupano due colonne per carattere e
-    vengono troncati a meta' della larghezza utile.
-
-    Nessun simbolo euro nel corpo: su cp437/cp850 non e' codificabile e
-    uscirebbe un punto interrogativo. L'unita' e' dichiarata in intestazione.
-    """
+    """Testo per termica, tre colonne fisse: DESCRIZIONE | QTA | TOTALE."""
     larghezza = max(24, int(larghezza))
-    imp_w = 9 if larghezza >= 40 else 8      # fino a 999999.99 / 99999.99
-    qta_w = 5 if larghezza >= 40 else 4      # fino a 99999 / 9999 pezzi
+    imp_w = 9 if larghezza >= 40 else 8
+    qta_w = 5 if larghezza >= 40 else 4
     desc_w = max(8, larghezza - imp_w - qta_w - 2)
 
     linea_piena = "=" * larghezza
@@ -134,20 +203,12 @@ def costruisci_layout_stampa(
         return " " * (spazi // 2) + testo + " " * (spazi - spazi // 2)
 
     def grande(testo: str) -> str:
-        """Riga in grassetto a doppia dimensione, centrata.
-
-        Un carattere doppio occupa due colonne, quindi il testo viene troncato
-        a meta' della larghezza. L'imbottitura resta FUORI dai marcatori: ogni
-        spazio vale una colonna sola, e la centratura coincide con quella delle
-        righe normali sia sul firmware ESC/POS sia sulla griglia del driver.
-        """
+        """Grassetto a doppia dimensione, centrato: due colonne per carattere."""
         testo = testo[:larghezza // 2]
-        occupate = len(testo) * 2
-        sinistra = max(0, (larghezza - occupate) // 2)
+        sinistra = max(0, (larghezza - len(testo) * 2) // 2)
         return f"{' ' * sinistra}{SEGNA_GRANDE}{testo}{SEGNA_NORMALE}"
 
     def riga(desc: str, qta, importo: float) -> str:
-        """qta None = campo quantita' vuoto (righe di subtotale e totale)."""
         campo_qta = "" if qta is None else str(qta)
         return (
             f"{desc[:desc_w]:<{desc_w}} "
@@ -163,7 +224,7 @@ def costruisci_layout_stampa(
 
     out = [
         linea_piena,
-        centra("TOTALI SERATA"),
+        centra(titolo),
         linea_piena,
         grande("PERIODO"),
         grande(str(data)),
@@ -185,22 +246,23 @@ def costruisci_layout_stampa(
         totale_distinta = 0.0
         pezzi = 0
 
-        for articolo in [*articoli, None]:
-            nuova = articolo.categoria if articolo else None
-            if nuova != categoria_corrente:
+        for articolo in articoli:
+            if articolo.categoria != categoria_corrente:
                 if categoria_corrente is not None:
                     out.append(riga("  Subtotale", None, subtotale))
                     out.append("")
-                categoria_corrente = nuova
+                categoria_corrente = articolo.categoria
                 subtotale = 0.0
-                if categoria_corrente is not None:
-                    out.append(centra(f"[ {categoria_corrente.upper()} ]"))
-            if articolo:
-                out.append(riga(articolo.descrizione,
-                                articolo.quantita_totale, articolo.totale))
-                subtotale += articolo.totale
-                totale_distinta += articolo.totale
-                pezzi += articolo.quantita_totale
+                out.append(centra(f"[ {categoria_corrente.upper()} ]"))
+            out.append(riga(articolo.descrizione,
+                            articolo.quantita_totale, articolo.totale))
+            subtotale += articolo.totale
+            totale_distinta += articolo.totale
+            pezzi += articolo.quantita_totale
+
+        if categoria_corrente is not None:
+            out.append(riga("  Subtotale", None, subtotale))
+            out.append("")
 
         out.append(linea_trattini)
         out.append(riga("TOTALE DISTINTA", pezzi, totale_distinta))
