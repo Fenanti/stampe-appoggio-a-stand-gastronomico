@@ -10,6 +10,22 @@ venv/
 .venv/
 env/
 
+# Artefatti di build
+build/
+dist/
+*.spec
+
+# Eseguibili: si distribuiscono nelle Releases, non nel repository
+*.exe
+Talloncini_Chiusura.exe
+Talloncini_Chiusura*.exe
+
+# Archivi locali di versioni precedenti
+_old/
+_old*/
+backup/
+*.bak
+
 # Editor
 .vscode/
 .idea/
@@ -20,8 +36,7 @@ env/
 Thumbs.db
 desktop.ini
 
-# Dati e configurazione locale: non devono mai finire nel repository.
-# Vivono in C:\sagra, ma se un domani vengono copiati qui git li blocca.
+# Dati e configurazione locale
 sagra.ini
 talloncini_daemon.ini
 talloncini_daemon.log
@@ -36,4 +51,3 @@ database.db
 # Temporanei di stampa
 stampa_totali.txt
 *.tmp
-*.bak
