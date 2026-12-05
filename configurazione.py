@@ -2,7 +2,10 @@ r"""Lettura e scrittura di talloncini_daemon.ini, thread-safe.
 
 La URL del database arriva da C:\sagra\sagra.ini, chiave database_url:
 il gestionale resta la fonte autorevole e il demone la segue a ogni avvio.
+Lo stesso vale per l'importo del coperto, a meno di un valore forzato a mano
+in talloncini_daemon.ini ([opzioni] importo_coperto).
 """
+
 import configparser
 import threading
 
@@ -10,7 +13,6 @@ from logger import log, set_attivo
 from percorsi import CONFIG_FILE, SAGRA_INI
 
 _INTESTAZIONE = "; Configurazione Talloncini Daemon - modificabile anche a mano\n"
-
 _URL_FALLBACK = r"sqlite:///c:\sagra\database.db"
 
 _VALORI_DEFAULT = {
@@ -22,33 +24,69 @@ _VALORI_DEFAULT = {
         "intervallo_sec": "2",
         "log_attivo": "true",
         "talloncini_attivi": "true",
+        # vuoto = si usa l'importo del coperto letto da sagra.ini
+        "importo_coperto": "",
     },
     "stato": {"ultimo_id": "0"},
 }
 
 
-def leggi_url_sagra_ini() -> str:
-    """Estrae database_url da sagra.ini.
+def _in_float(testo: str) -> float:
+    """'1,50', '1.50' o '€ 1,50' -> 1.5. Solleva ValueError se non e' un numero."""
+    pulito = str(testo).strip().strip('"').strip("'")
+    pulito = pulito.replace("€", "").replace(" ", "").replace(",", ".")
+    return float(pulito)
 
-    Riconosce la chiave esatta (non suffissi come database_url_backup), ignora
-    commenti e righe vuote, tollera spazi attorno a '=' e virgolette nel valore.
-    Restituisce stringa vuota se il file manca o la chiave non c'e'.
+
+def _leggi_sagra_ini() -> dict:
+    """Coppie chiave=valore di sagra.ini (chiavi in minuscolo, prima occorrenza).
+
+    Ignora commenti e righe vuote, tollera spazi attorno a '=' e virgolette
+    nel valore. Dizionario vuoto se il file manca o non si legge.
     """
     if not SAGRA_INI.exists():
-        return ""
+        return {}
     try:
         testo = SAGRA_INI.read_text(encoding="utf-8", errors="ignore")
     except OSError as err:
         log(f"Lettura di sagra.ini non riuscita: {err}")
-        return ""
+        return {}
+    valori: dict = {}
     for riga in testo.splitlines():
         riga = riga.strip()
         if not riga or riga.startswith(("#", ";")) or "=" not in riga:
             continue
         chiave, valore = riga.split("=", 1)
-        if chiave.strip().lower() == "database_url":
-            return valore.strip().strip('"').strip("'")
-    return ""
+        valori.setdefault(chiave.strip().lower(),
+                          valore.strip().strip('"').strip("'"))
+    return valori
+
+
+def leggi_url_sagra_ini() -> str:
+    """Estrae database_url da sagra.ini.
+
+    Riconosce la chiave esatta (non suffissi come database_url_backup).
+    Restituisce stringa vuota se il file manca o la chiave non c'e'.
+    """
+    return _leggi_sagra_ini().get("database_url", "")
+
+
+def leggi_importo_coperto_sagra_ini() -> float:
+    """Importo unitario del coperto da sagra.ini; 0.0 se non trovato.
+
+    Il nome esatto della chiave dipende dal gestionale, quindi si cerca la
+    prima chiave che contiene 'coperto' (singolare) escludendo i flag come
+    'coperti_obbligatorio'. La chiave usata finisce nel log.
+    """
+    for chiave, valore in _leggi_sagra_ini().items():
+        if "coperto" in chiave and "obblig" not in chiave:
+            try:
+                importo = _in_float(valore)
+            except ValueError:
+                continue
+            log(f"Importo coperto da sagra.ini ({chiave}): {importo:.2f}")
+            return importo
+    return 0.0
 
 
 class Config:
@@ -58,7 +96,6 @@ class Config:
         self.cp.read_dict(_VALORI_DEFAULT)
         if CONFIG_FILE.exists():
             self.cp.read(CONFIG_FILE, encoding="utf-8")
-
         self._articoli_ids_cache = self._parse_articoli_ids()
         self._allinea_url()
         set_attivo(self.log_attivo)
@@ -71,14 +108,12 @@ class Config:
         """sagra.ini comanda: se contiene database_url, quella vince."""
         url_sagra = leggi_url_sagra_ini()
         url_attuale = self.cp["database"]["url"].strip()
-
         if self.segui_sagra_ini and url_sagra:
             if url_attuale != url_sagra:
                 self.cp["database"]["url"] = url_sagra
                 self.save()
                 log(f"URL database allineata a sagra.ini: {url_sagra}")
             return
-
         if not url_attuale:
             self.cp["database"]["url"] = url_sagra or _URL_FALLBACK
             self.save()
@@ -139,6 +174,18 @@ class Config:
         with self.lock:
             return self.cp.getint("opzioni", "intervallo_sec")
 
+    @property
+    def importo_coperto(self) -> float:
+        """Importo unitario del coperto: valore forzato a mano, altrimenti sagra.ini."""
+        with self.lock:
+            manuale = self.cp["opzioni"]["importo_coperto"].strip()
+        if manuale:
+            try:
+                return _in_float(manuale)
+            except ValueError:
+                log(f"importo_coperto non valido in configurazione: {manuale!r}")
+        return leggi_importo_coperto_sagra_ini()
+
     def get_ultimo_id(self):
         with self.lock:
             return self.cp.getint("stato", "ultimo_id")
@@ -175,6 +222,11 @@ class Config:
     def set_ignora_cassa_veloce(self, attivo):
         with self.lock:
             self.cp["opzioni"]["ignora_cassa_veloce"] = "true" if attivo else "false"
+
+    def set_importo_coperto(self, importo: str):
+        """Stringa vuota = torna a seguire sagra.ini."""
+        with self.lock:
+            self.cp["opzioni"]["importo_coperto"] = str(importo).strip()
 
     def set_articoli(self, ids, nomi):
         with self.lock:
