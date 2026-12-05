@@ -1,14 +1,14 @@
 """Accesso al database di Gestione Stand Gastronomico (SQLite o PostgreSQL).
 
 Connessione condivisa fra worker, GUI e thread di chiusura/ristampa: query()
-e' serializzata da un lock.
+ed esegui() sono serializzate da un lock. Gli identificatori vanno citati
+perche' PostgreSQL piega a minuscolo quelli non quotati (colonna
+"totalePagato"). Le colonne si leggono dal motore con SELECT ... LIMIT 0 e
+cursor.description: e' il nome che la query risolve davvero.
 
-Due regole che tengono i due backend equivalenti:
-  1. gli identificatori si citano sempre, perche' PostgreSQL piega a minuscolo
-     quelli non quotati e il gestionale ha colonne mixed-case (totalePagato);
-  2. le colonne si leggono dal motore con SELECT ... LIMIT 0 e cursor.description,
-     non da information_schema/PRAGMA: cosi' il nome e' quello che la query
-     risolve davvero, con lo schema e le maiuscole giuste.
+Manutenzione: pulisci_sospesi() svuota la tabella degli ordini sospesi e
+riporta il progressivo a zero (sqlite_sequence su SQLite, setval su
+PostgreSQL), restituendo quante righe ha eliminato.
 """
 import sqlite3
 import threading
@@ -17,7 +17,7 @@ from logger import log
 
 
 class DB:
-    """Stessa interfaccia query() per entrambi i backend."""
+    """Stessa interfaccia query()/esegui() per entrambi i backend."""
 
     def __init__(self, url: str, log_connessione: bool = True):
         self.url = url
@@ -49,12 +49,31 @@ class DB:
                 cur = self.conn.cursor()
             try:
                 # senza parametri non si passa una tupla vuota a psycopg2:
-                #attiverebbe l'interpolazione dei '%' presenti nel testo SQL
+                # attiverebbe l'interpolazione dei '%' presenti nel testo SQL
                 if params:
                     cur.execute(sql, params)
                 else:
                     cur.execute(sql)
                 return cur.fetchall()
+            finally:
+                cur.close()
+
+    def esegui(self, sql, params=()) -> int:
+        """Istruzione di scrittura; su SQLite effettua anche la commit."""
+        with self._lock:
+            if self.backend == "postgres":
+                sql = sql.replace("?", "%s")
+                cur = self.conn.cursor()
+            else:
+                cur = self.conn.cursor()
+            try:
+                if params:
+                    cur.execute(sql, params)
+                else:
+                    cur.execute(sql)
+                if self.backend == "sqlite":
+                    self.conn.commit()
+                return cur.rowcount
             finally:
                 cur.close()
 
@@ -69,7 +88,6 @@ class DB:
         return '"' + str(nome).replace('"', '""') + '"'
 
     def _colonne(self, tabella):
-        """Nomi colonna esatti, come li risolve il motore sulla tabella reale."""
         if tabella in self._cache_colonne:
             return self._cache_colonne[tabella]
         cols = []
@@ -103,14 +121,14 @@ class DB:
         reali = self.colonne_reali(tabella)
         return self.quot(reali.get(nome.lower(), nome))
 
+    def _nome_tabella(self, voluto: str):
+        for t in self._tabelle():
+            if t.lower() == voluto:
+                return t
+        return None
+
     def giorno_sql(self, tabella: str = "ordini", alias: str = "o",
                    preferenza=("data", "serata")) -> str:
-        """Espressione SQL del giorno reale, normalizzata a AAAA-MM-GG.
-
-        SUBSTR sui primi 10 caratteri funziona con colonne DATE, TIMESTAMP o
-        TEXT su entrambi i backend. 'data' e' il giorno reale dell'ordine,
-        'serata' la sessione di cassa che puo' accorpare piu' giornate.
-        """
         reali = self.colonne_reali(tabella)
         for nome in preferenza:
             if nome in reali:
@@ -145,3 +163,58 @@ class DB:
                     f"mappa = {mappa}")
             return tab, mappa
         return None, None
+
+    # ------------------------- manutenzione sospesi -------------------------
+    def conteggio_sospesi(self):
+        """Numero di ordini sospesi; None se la tabella non esiste."""
+        nome = self._nome_tabella("sospesi")
+        if nome is None:
+            return None
+        try:
+            return int(self.query(
+                f"SELECT COUNT(*) AS n FROM {self.quot(nome)}")[0]["n"])
+        except Exception as err:  # noqa: BLE001 - la GUI mostra il messaggio
+            log(f"Lettura ordini sospesi non riuscita: {err}")
+            return None
+
+    def pulisci_sospesi(self) -> tuple:
+        """Svuota la tabella sospesi e azzera il progressivo.
+
+        Ritorna (righe_eliminate, progressivo_azzerato). Solleva LookupError
+        se la tabella non esiste: chi chiama lo traduce in un messaggio.
+        """
+        nome = self._nome_tabella("sospesi")
+        if nome is None:
+            raise LookupError("tabella 'sospesi' non presente nel database")
+        contati = self.conteggio_sospesi() or 0
+        self.esegui(f"DELETE FROM {self.quot(nome)}")
+        azzerato = self._azzera_progressivo_sospesi(nome)
+        log(f"Pulizia sospesi: eliminati {contati} ordini, "
+            f"progressivo azzerato={azzerato}")
+        return contati, azzerato
+
+    def _azzera_progressivo_sospesi(self, nome: str) -> bool:
+        if self.backend == "sqlite":
+            # con AUTOINCREMENT il contatore vive in sqlite_sequence
+            try:
+                self.esegui(
+                    "UPDATE sqlite_sequence SET seq = 0 WHERE name = ?", (nome,))
+                return True
+            except Exception as err:  # noqa: BLE001 - si riporta l'esito
+                log(f"Azzeramento progressivo sospesi non riuscito: {err}")
+                return False
+        reali = self.colonne_reali(nome)
+        id_col = reali.get("id")
+        if not id_col:
+            return False
+        try:
+            riga = self.query(
+                "SELECT pg_get_serial_sequence(?, ?) AS seq", (nome, id_col))[0]
+            seq = riga["seq"]
+            if not seq:
+                return False
+            self.esegui("SELECT setval(?, 1, false)", (seq,))
+            return True
+        except Exception as err:  # noqa: BLE001 - si riporta l'esito
+            log(f"Azzeramento progressivo sospesi non riuscito: {err}")
+            return False

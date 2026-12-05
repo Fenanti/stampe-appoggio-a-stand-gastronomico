@@ -4,14 +4,15 @@ Interfaccia grafica del Talloncini Daemon (CustomTkinter).
 Schede: Ristampa · Chiusura · Articoli · Configurazione · Personalizzazione.
 Il riferimento temporale e' sempre il giorno reale dell'ordine.
 
-La scheda Personalizzazione permette di scrivere fino a 5 righe di testo libero
-(da LARGHEZZA_DEFAULT colonne) che vengono stampate in coda allo scontrino di
-chiusura, con anteprima live di come usciranno sulla termica.
+La scheda Configurazione ha una sola riga di comando sempre visibile
+(tendina, Aggiorna elenco, Salva configurazione, TEST) e UNA sola sezione
+di manutenzione: ogni widget viene creato una volta sola.
 """
 import threading
 import time
 import traceback
 from contextlib import suppress
+from tkinter import messagebox
 
 import customtkinter as ctk
 
@@ -201,6 +202,8 @@ class App(ctk.CTk):
             self._assicura_checkbox()
         elif nome == "Ristampa":
             self._carica_ordini_recenti()
+        elif nome == "Configurazione":
+            self._aggiorna_conteggio_sospesi()
 
     # ------------------------------ RISTAMPA ------------------------------
     def _tab_ristampa(self, tab):
@@ -1062,25 +1065,35 @@ class App(ctk.CTk):
         ctk.CTkLabel(tab, text="Configurazione · stampante e servizio",
                      font=self._f("h1", size=16, weight="bold")).pack(anchor="w",
                                                                       pady=(6, 4))
+
+        # Unica riga di comando, sempre visibile: niente pulsanti fuori schermo.
         riga = ctk.CTkFrame(tab, fg_color="transparent")
-        riga.pack(fill="x", pady=4)
+        riga.pack(fill="x", pady=(0, 6))
         self.combo = ctk.CTkComboBox(riga, values=elenco_stampanti() or ["-"],
-                                     width=320, height=32,
+                                     width=200, height=32,
                                      font=self._f("chip", size=11),
                                      command=self._salva_stampante_live)
         if self.cfg.stampante:
             self.combo.set(self.cfg.stampante)
         self.combo.pack(side="left", padx=(0, 6))
-        ctk.CTkButton(riga, text="Aggiorna elenco", width=120, height=32,
+        ctk.CTkButton(riga, text="Aggiorna elenco", width=96, height=32,
                       fg_color=PALETTE["overlay"], hover_color=PALETTE["amber_deep"],
                       text_color=PALETTE["paper"], font=self._f("chip", size=11),
-                      command=self._aggiorna_stampanti).pack(side="left")
+                      command=self._aggiorna_stampanti).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(riga, text="Salva configurazione", width=140, height=32,
+                      font=self._f("chip", size=11, weight="bold"),
+                      command=self.salva_cfg).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(riga, text="Stampa talloncino di TEST", width=170, height=32,
+                      fg_color=PALETTE["blue"], hover_color="#7ad4ff",
+                      text_color=PALETTE["ink"],
+                      font=self._f("chip", size=11, weight="bold"),
+                      command=self.test_stampa).pack(side="left")
 
         riga2 = ctk.CTkFrame(tab, fg_color="transparent")
-        riga2.pack(fill="x", pady=8)
+        riga2.pack(fill="x", pady=(0, 8))
         ctk.CTkLabel(riga2, text="Modalita':",
                      font=self._f("sottotitolo", size=11)).pack(side="left", padx=(0, 6))
-        self.combo_mode = ctk.CTkComboBox(riga2, values=["driver", "raw"], width=120,
+        self.combo_mode = ctk.CTkComboBox(riga2, values=["driver", "raw"], width=110,
                                           height=30, font=self._f("chip", size=11),
                                           command=self._salva_mode_live)
         self.combo_mode.set(self.cfg.modalita_stampa)
@@ -1089,7 +1102,7 @@ class App(ctk.CTk):
                      text="driver = spooler Windows (taglio dal driver) · "
                           "raw = byte ESC/POS (taglio garantito)",
                      font=self._f("hint", size=10), text_color=PALETTE["muted"],
-                     wraplength=320, justify="left").pack(side="left", padx=8)
+                     wraplength=380, justify="left").pack(side="left", padx=8)
 
         self.var_cassa_veloce = ctk.BooleanVar(value=self.cfg.ignora_cassa_veloce)
         ctk.CTkCheckBox(tab, text="Ignora ordini in CASSA VELOCE",
@@ -1128,14 +1141,91 @@ class App(ctk.CTk):
                      font=self._f("hint", size=10), text_color=PALETTE["muted"],
                      wraplength=420, justify="left").pack(side="left", padx=8)
 
-        ctk.CTkButton(tab, text="Stampa talloncino di TEST", height=34,
-                      fg_color=PALETTE["blue"], hover_color="#7ad4ff",
-                      text_color=PALETTE["ink"],
-                      font=self._f("btn12", size=12, weight="bold"),
-                      command=self.test_stampa).pack(anchor="w", pady=6)
-        ctk.CTkButton(tab, text="Salva configurazione", height=32,
-                      font=self._f("btn12", size=12),
-                      command=self.salva_cfg).pack(anchor="w", pady=2)
+        # Unica sezione di manutenzione: il duplicato era il bug visivo.
+        ctk.CTkFrame(tab, height=2, fg_color=PALETTE["line"]).pack(fill="x", pady=(10, 6))
+        ctk.CTkLabel(tab, text="Manutenzione cassa",
+                     font=self._f("h3", size=11, weight="bold"),
+                     text_color=PALETTE["amber"]).pack(anchor="w")
+
+        riga_sospesi = ctk.CTkFrame(tab, fg_color="transparent")
+        riga_sospesi.pack(fill="x", pady=(2, 4))
+        self.btn_pulisci_sospesi = ctk.CTkButton(
+            riga_sospesi, text="Svuota ordini sospesi", width=170, height=32,
+            fg_color=PALETTE["red"], hover_color="#c0392b",
+            text_color=PALETTE["paper"], font=self._f("btn12", size=12, weight="bold"),
+            command=self._pulisci_sospesi)
+        self.btn_pulisci_sospesi.pack(side="left", padx=(0, 8))
+        self.lbl_sospesi = ctk.CTkLabel(
+            riga_sospesi, text="conto in corso...",
+            font=self._f("hint", size=10), text_color=PALETTE["muted"],
+            wraplength=430, justify="left")
+        self.lbl_sospesi.pack(side="left", fill="x", expand=True)
+
+        ctk.CTkLabel(
+            tab,
+            text="Elimina definitivamente gli ordini lasciati in sospeso dalla "
+                 "cassa e riporta il loro progressivo a zero. Utile a inizio "
+                 "stagione o dopo ordini di prova. Operazione non reversibile.",
+            font=self._f("hint", size=10), text_color=PALETTE["muted"],
+            wraplength=600, justify="left").pack(anchor="w", padx=(2, 0))
+
+    # ------------------------- ordini sospesi -------------------------
+    def _aggiorna_conteggio_sospesi(self):
+        threading.Thread(target=self._conteggio_sospesi_thread, daemon=True).start()
+
+    def _conteggio_sospesi_thread(self):
+        try:
+            n = self.db.conteggio_sospesi()
+        except Exception:  # noqa: BLE001 - si mostra il messaggio, non il crash
+            log(traceback.format_exc())
+            n = None
+        self.after(0, self._mostra_conteggio_sospesi, n)
+
+    def _mostra_conteggio_sospesi(self, n):
+        if n is None:
+            self.lbl_sospesi.configure(
+                text="Tabella sospesi non presente o non leggibile in questo database.",
+                text_color=PALETTE["muted"])
+            self.btn_pulisci_sospesi.configure(state="disabled")
+            return
+        self.btn_pulisci_sospesi.configure(state="normal")
+        self.lbl_sospesi.configure(
+            text=(f"Ordini sospesi presenti: {n}." if n
+                  else "Nessun ordine sospeso: la tabella e' gia' pulita."),
+            text_color=PALETTE["amber"] if n else PALETTE["muted"])
+
+    def _pulisci_sospesi(self):
+        if not messagebox.askyesno(
+                "Svuota ordini sospesi",
+                "Vuoi eliminare TUTTI gli ordini sospesi e riportare il loro "
+                "progressivo a zero?\n\nL'operazione non e' reversibile."):
+            return
+        self.btn_pulisci_sospesi.configure(state="disabled", text="Pulizia...")
+        threading.Thread(target=self._pulisci_sospesi_thread, daemon=True).start()
+
+    def _pulisci_sospesi_thread(self):
+        try:
+            rimossi, azzerato = self.db.pulisci_sospesi()
+            msg = (f"Eliminati {rimossi} ordini sospesi; progressivo azzerato."
+                   if azzerato else
+                   f"Eliminati {rimossi} ordini sospesi; progressivo gia' a zero.")
+            livello = "ok"
+        except LookupError:
+            msg = "Tabella sospesi non presente in questo database."
+            livello = "info"
+        except Exception:  # noqa: BLE001 - la GUI non deve morire
+            log(traceback.format_exc())
+            msg = "Pulizia non riuscita: vedi il log."
+            livello = "errore"
+        self.after(0, self._esito_sospesi, msg, livello)
+
+    def _esito_sospesi(self, msg, livello):
+        self.btn_pulisci_sospesi.configure(state="normal",
+                                           text="Svuota ordini sospesi")
+        colore = {"ok": PALETTE["green"],
+                  "errore": PALETTE["red"]}.get(livello, PALETTE["muted"])
+        self.lbl_sospesi.configure(text=msg, text_color=colore)
+        log(f"Sospesi: {msg}")
 
     def _salva_importo_coperto(self):
         try:
@@ -1246,7 +1336,6 @@ class App(ctk.CTk):
         self._aggiorna_anteprima_note()
 
     def _limita_note(self, _evento=None):
-        """Vincolo duro: RIGHE_NOTE_MAX righe da LARGHEZZA_DEFAULT colonne."""
         testo = self.txt_note.get("1.0", "end-1c")
         righe = testo.split("\n")
         cambiata = False

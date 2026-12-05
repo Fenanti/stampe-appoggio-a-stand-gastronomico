@@ -1,8 +1,11 @@
 """Manuale d'uso del Talloncini Daemon: guida operativa per chi usa l'eseguibile.
 
 Finestra fissa 800x600, indice laterale, ricerca full-text, anteprima del
-talloncino e blocchi copiabili. Nessun riferimento a sorgenti o compilazione:
-questo manuale accompagna chi lavora in sagra con il programma già installato.
+talloncino e blocchi copiabili. Aggiornato alle funzionalita' di stampa
+correnti: cinque schede (Ristampa, Chiusura, Articoli, Configurazione,
+Personalizzazione), criterio Giorno/Serata, riconciliazione distinta + coperti
+= incasso, ripartizione per metodo di pagamento, omaggi esclusi dai totali e
+note personalizzate in coda allo scontrino di chiusura.
 """
 from contextlib import suppress
 
@@ -27,23 +30,29 @@ SEZIONI = [
                 "non una riga cumulativa da contare al volo mentre si spillano le "
                 "birre."
             )),
-            ("h", "Le quattro schede del programma"),
+            ("h", "Le cinque schede del programma"),
             ("kv", [
                 ("Ristampa", (
-                    "Fa uscire di nuovo i talloncini di un ordine già emesso. "
-                    "È la scheda che si apre all'avvio."
+                    "Fa uscire di nuovo i talloncini di un ordine gia' emesso, "
+                    "ragionando sul giorno reale dell'ordine. E' la scheda che si "
+                    "apre all'avvio."
                 )),
                 ("Chiusura", (
-                    "Totale incassato, numero di ordini e quantità vendute per ogni "
-                    "articolo, con stampa del riepilogo di serata. I dati si "
-                    "caricano da soli all'apertura."
-                )),
-                ("Stampante", (
-                    "Sceglie su quale stampante stampare e contiene i tre "
-                    "interruttori di servizio."
+                    "Totali, distinta articoli per categoria, coperti, pagamenti e "
+                    "omaggi del periodo scelto, con stampa del riepilogo su termica. "
+                    "I dati si caricano da soli all'apertura."
                 )),
                 ("Articoli", (
-                    "Decide quali articoli devono generare i talloncini singoli."
+                    "Decide quali articoli devono generare i talloncini singoli, con "
+                    "pre-selezione dal reparto di appoggio."
+                )),
+                ("Configurazione", (
+                    "Stampante, modalita' di stampa, interruttori di servizio e "
+                    "importo del coperto."
+                )),
+                ("Personalizzazione", (
+                    "Testo libero fino a cinque righe che viene stampato in coda allo "
+                    "scontrino di chiusura."
                 )),
             ]),
             ("h", "Come funziona, in pratica"),
@@ -52,21 +61,20 @@ SEZIONI = [
                 "Entro un paio di secondi il programma se ne accorge da solo.",
                 "Controlla se l'ordine contiene articoli scelti nella scheda Articoli.",
                 (
-                    "Per ogni pezzo manda in stampa un talloncino con il numero "
-                    "dello scontrino di riferimento."
+                    "Per ogni pezzo manda in stampa un talloncino con il numero dello "
+                    "scontrino di riferimento."
                 ),
-                "Si segna da solo fin dove è arrivato: riavviarlo non ristampa nulla.",
+                "Si segna da solo fin dove e' arrivato: riavviarlo non ristampa nulla.",
             ]),
             ("ok", (
-                "Il programma legge soltanto il database della cassa e non lo "
-                "modifica mai. Scontrini, copie ai reparti e contabilità restano "
-                "compito del gestionale: i talloncini sono un aiuto in più per il "
-                "banco, non sostituiscono nulla."
+                "Il programma legge soltanto il database della cassa e non lo modifica "
+                "mai. Scontrini, copie ai reparti e contabilita' restano compito del "
+                "gestionale: i talloncini sono un aiuto in piu' per il banco."
             )),
             ("warn", (
                 "Il programma deve restare aperto durante il servizio. Se viene "
                 "chiuso, gli ordini emessi nel frattempo non producono talloncini "
-                "finché non lo riapri: al riavvio recupera da solo quelli mancanti."
+                "finche' non lo riapri: al riavvio recupera da solo quelli mancanti."
             )),
         ],
     },
@@ -77,28 +85,28 @@ SEZIONI = [
             ("p", (
                 "Si apre con un doppio clic sull'icona TallonciniDaemon, come "
                 "qualsiasi altro programma. La prima apertura dopo l'accensione del "
-                "computer può richiedere qualche secondo: è normale, il programma si "
-                "sta preparando. Non cliccare due volte pensando che non abbia "
+                "computer puo' richiedere qualche secondo: e' normale, il programma "
+                "si sta preparando. Non cliccare due volte pensando che non abbia "
                 "risposto."
             )),
             ("h", "Le quattro spie in alto a destra"),
             ("kv", [
                 ("DB", (
-                    "Il database della cassa a cui il programma è collegato: SQLITE "
-                    "se è sul computer o sul NAS, POSTGRES se la cassa è in rete con "
-                    "più postazioni."
+                    "Il database della cassa a cui il programma e' collegato: SQLITE "
+                    "se e' sul computer o sul NAS, POSTGRES se la cassa e' in rete con "
+                    "piu' postazioni."
                 )),
                 ("MODE", (
                     "DRIVER oppure RAW: il modo in cui i talloncini vengono mandati "
-                    "alla stampante. Si cambia nella scheda Stampante."
+                    "alla stampante. Si cambia nella scheda Configurazione."
                 )),
                 ("Stampante", (
-                    "Il nome della stampante che riceverà i talloncini. Se leggi "
-                    "nessuna stampante, vai nella scheda Stampante."
+                    "Il nome della stampante che ricevera' i talloncini. Se leggi "
+                    "nessuna stampante, vai nella scheda Configurazione."
                 )),
                 ("LOG", (
                     "LOG ON significa che il programma sta tenendo il diario di "
-                    "servizio. LOG OFF significa che il diario è sospeso."
+                    "servizio. LOG OFF significa che il diario e' sospeso."
                 )),
             ]),
             ("h", "Il controllo da fare ogni sera, prima di aprire la cassa"),
@@ -108,16 +116,18 @@ SEZIONI = [
                     "sportello fino a sentire il clic."
                 ),
                 (
-                    "Apri TallonciniDaemon e guarda le spie: database, modalità e "
+                    "Apri TallonciniDaemon e guarda le spie: database, modalita' e "
                     "nome della stampante devono essere quelli giusti."
                 ),
-                "Vai nella scheda Stampante e premi Stampa talloncino di TEST.",
+                (
+                    "Vai nella scheda Configurazione e premi Stampa talloncino di TEST."
+                ),
                 "Deve uscire un talloncino con la scritta TEST STAMPANTE, tagliato.",
                 "Controlla che la casella Abilita stampa talloncini sia spuntata.",
             ]),
             ("ok", (
-                "Alla prima apertura il programma non stampa gli ordini già "
-                "presenti: si mette in ascolto da quel momento in avanti. È una "
+                "Alla prima apertura il programma non stampa gli ordini gia' "
+                "presenti: si mette in ascolto da quel momento in avanti. E' una "
                 "protezione voluta, per non far uscire l'intera serata mentre stai "
                 "ancora preparando il banco."
             )),
@@ -129,12 +139,12 @@ SEZIONI = [
         ],
     },
     {
-        "titolo": "Cosa esce dalla stampante",
-        "breve": "Il talloncino, campo per campo",
+        "titolo": "Il talloncino",
+        "breve": "Cosa esce per ogni pezzo venduto",
         "blocchi": [
             ("p", (
-                "Ogni talloncino è pensato per essere letto in un secondo, con le "
-                "mani occupate. Tre righe, niente altro: che cosa è, quanti pezzi "
+                "Ogni talloncino e' pensato per essere letto in un secondo, con le "
+                "mani occupate. Tre righe, niente altro: che cosa e', quanti pezzi "
                 "sono, a quale scontrino appartiene."
             )),
             ("ticket", {
@@ -147,47 +157,112 @@ SEZIONI = [
             }),
             ("kv", [
                 ("Riga grande", (
-                    "Il nome dell'articolo, in stampatello e in carattere doppio: "
-                    "si legge anche da lontano."
+                    "Il nome dell'articolo, in stampatello e in carattere doppio: si "
+                    "legge anche da lontano."
                 )),
                 ("1 PZ", (
-                    "Ogni talloncino vale un pezzo. Non troverai mai scritto x3: "
-                    "se sono tre, escono tre talloncini."
+                    "Ogni talloncino vale un pezzo. Non troverai mai scritto x3: se "
+                    "sono tre, escono tre talloncini."
                 )),
                 ("Scontrino n.", (
-                    "Il numero progressivo dell'ordine, lo stesso che vedi in cassa "
-                    "e sullo scontrino del cliente. Serve per rimettere insieme i "
-                    "pezzi dello stesso ordine e per la ristampa."
+                    "Il numero progressivo dell'ordine, lo stesso che vedi in cassa e "
+                    "sullo scontrino del cliente. Serve per rimettere insieme i pezzi "
+                    "dello stesso ordine e per la ristampa."
                 )),
             ]),
-            ("h", "Il riepilogo di chiusura"),
-            ("p", (
-                "La scheda Chiusura stampa un foglio diverso: intestazione centrata, "
-                "periodo, totale incassato e l'elenco degli articoli con le quantità "
-                "incolonnate a destra. È il foglio da consegnare al responsabile a "
-                "fine serata."
-            )),
-            ("code", (
-                "================================\n"
-                "         TOTALI SERATA\n"
-                "================================\n"
-                "\n"
-                "Periodo: 2026-11-24\n"
-                "Totale: EUR 428.00\n"
-                "\n"
-                "================================\n"
-                "        ARTICOLI VENDUTI\n"
-                "--------------------------------\n"
-                "Birra media                    x62\n"
-                "Birra piccola                  x41\n"
-                "Caffe                          x18\n"
-                "--------------------------------"
-            )),
             ("warn", (
                 "Se il TEST non esce, o esce un foglio intero invece di un "
-                "talloncino, quasi sempre è selezionata la stampante sbagliata: una "
+                "talloncino, quasi sempre e' selezionata la stampante sbagliata: una "
                 "multifunzione o un convertitore PDF al posto della termica. "
-                "Controlla il nome nella scheda Stampante."
+                "Controlla il nome nella scheda Configurazione."
+            )),
+        ],
+    },
+    {
+        "titolo": "Lo scontrino di chiusura",
+        "breve": "La struttura completa del riepilogo stampato",
+        "blocchi": [
+            ("p", (
+                "Lo scontrino di chiusura e' composto su 42 colonne per la carta da "
+                "80 mm (32 se usi rotoli da 58 mm). Le tre colonne DESCRIZIONE, QTA e "
+                "TOTALE hanno larghezza fissa, quindi i numeri sono sempre "
+                "incolonnati uno sotto l'altro."
+            )),
+            ("code", (
+                "==========================================\n"
+                "              TOTALI GIORNO\n"
+                "==========================================\n"
+                "               PERIODO\n"
+                "             2026-12-05\n"
+                "\n"
+                "               INCASSO\n"
+                "             EUR 11.50\n"
+                "==========================================\n"
+                "          ARTICOLI VENDUTI (EUR)\n"
+                "------------------------------------------\n"
+                "DESCRIZIONE                  QTA    TOTALE\n"
+                "------------------------------------------\n"
+                "                [ BIRRE ]\n"
+                "Birra Media                    1     4.00\n"
+                "  Subtotale                          4.00\n"
+                "\n"
+                "               [ BEVANDE ]\n"
+                "Lattina Bibita                 1     2.00\n"
+                "  Subtotale                          2.00\n"
+                "------------------------------------------\n"
+                "TOTALE DISTINTA                3     7.50\n"
+                "COPERTI 2 x 2.00                     4.00\n"
+                "==========================================\n"
+                "INCASSO                             11.50\n"
+                "------------------------------------------\n"
+                "               PAGAMENTI\n"
+                "------------------------------------------\n"
+                "Contanti                             7.50\n"
+                "Bancomat                             4.00\n"
+                "------------------------------------------\n"
+                "   OMAGGI - 1 ordini (non incassati)\n"
+                "------------------------------------------\n"
+                "Birra Media                    1     4.00\n"
+                "==========================================\n"
+                "        Grazie e buona serata!\n"
+                "------------------------------------------\n"
+                "       Pro Loco - grazie volontari!\n"
+                "=========================================="
+            )),
+            ("h", "Le parti, dall'alto in basso"),
+            ("kv", [
+                ("PERIODO e INCASSO", (
+                    "In grassetto a doppia dimensione, centrati: sono le due "
+                    "informazioni che il responsabile cerca per prime."
+                )),
+                ("Articoli per categoria", (
+                    "Raggruppati come nel gestionale, con subtotale per ogni "
+                    "categoria. Gli importi sono quelli reali dell'ordine, non "
+                    "quantita' per prezzo di listino."
+                )),
+                ("TOTALE DISTINTA + COPERTI", (
+                    "La somma degli articoli piu' l'importo dei coperti deve dare "
+                    "l'INCASSO. Se resta uno scarto, compare la riga "
+                    "Sconti/rettifiche con la differenza vera."
+                )),
+                ("PAGAMENTI", (
+                    "Quanto e' entrato per ciascun metodo: Contanti, Bancomat e "
+                    "qualsiasi altro metodo presente nel gestionale."
+                )),
+                ("OMAGGI", (
+                    "Gli ordini omaggio non sono incassati: restano fuori da incasso, "
+                    "distinta e coperti, e compaiono qui solo per promemoria, con il "
+                    "totale del singolo articolo."
+                )),
+                ("Note personalizzate", (
+                    "Le righe scritte nella scheda Personalizzazione, centrate, dopo "
+                    "la riga di saluto."
+                )),
+            ]),
+            ("ok", (
+                "Nello scontrino non compare il simbolo euro: su molte termiche "
+                "economiche non e' codificabile e uscirebbe un punto interrogativo. "
+                "L'unita' e' dichiarata una volta sola nell'intestazione (EUR)."
             )),
         ],
     },
@@ -198,46 +273,52 @@ SEZIONI = [
             ("p", (
                 "Un talloncino finisce sotto una birra, si strappa, oppure la "
                 "stampante era senza carta proprio in quel momento. La ristampa "
-                "serve a questo: rifare i talloncini di un ordine già emesso, senza "
+                "serve a questo: rifare i talloncini di un ordine gia' emesso, senza "
                 "disturbare il lavoro della cassa."
             )),
             ("steps", [
                 (
-                    "Leggi il numero sul talloncino o sullo scontrino del cliente: "
-                    "è la voce Scontrino n."
+                    "Leggi il numero sul talloncino o sullo scontrino del cliente: e' "
+                    "la voce Scontrino n."
                 ),
                 (
                     "Scrivi quel numero nel campo grande della scheda Ristampa. In "
-                    "alternativa clicca una delle etichette sotto Ordini recenti: "
-                    "il numero si compila da solo."
+                    "alternativa clicca una delle etichette sotto Ultimi ordini: il "
+                    "numero si compila da solo."
                 ),
                 "Premi Ristampa talloncini, oppure premi INVIO sulla tastiera.",
                 (
                     "Il messaggio sotto il pulsante diventa verde e dice quanti "
-                    "talloncini sono usciti. La stessa riga resta elencata in Ultime "
-                    "ristampe, come promemoria."
+                    "talloncini sono usciti e di che giorno era l'ordine."
                 ),
             ]),
+            ("h", "Le etichette degli ultimi ordini"),
+            ("p", (
+                "Sotto il campo numero trovi le dodici vendite piu' recenti, con "
+                "numero, giorno e importo. L'elenco si aggiorna da solo mentre la "
+                "cassa lavora, e mostra sempre da quale database sta leggendo: se "
+                "compare un messaggio rosso o giallo, li' e' scritto il motivo."
+            )),
             ("h", "I colori del messaggio"),
             ("kv", [
                 ("Verde", (
-                    "Ristampa riuscita, con il numero di talloncini usciti e la "
-                    "serata a cui appartiene l'ordine."
+                    "Ristampa riuscita, con il numero di talloncini usciti e il giorno "
+                    "dell'ordine."
                 )),
                 ("Giallo", (
                     "L'ordine esiste ma non contiene articoli scelti nella scheda "
-                    "Articoli: non c'è nulla da ristampare, non è un guasto."
+                    "Articoli: non c'e' nulla da ristampare, non e' un guasto."
                 )),
                 ("Rosso", (
                     "Il numero non corrisponde a nessun ordine, oppure hai scritto "
-                    "qualcosa che non è un numero, oppure la stampante non è "
+                    "qualcosa che non e' un numero, oppure la stampante non e' "
                     "configurata."
                 )),
             ]),
             ("h", "Cose che la ristampa non fa"),
             ("ul", [
                 (
-                    "Non cambia il punto in cui il programma è arrivato: gli ordini "
+                    "Non cambia il punto in cui il programma e' arrivato: gli ordini "
                     "nuovi continuano a uscire normalmente, senza salti e senza "
                     "doppioni."
                 ),
@@ -249,88 +330,198 @@ SEZIONI = [
             ]),
             ("warn", (
                 "Il numero di scontrino ricomincia da capo ogni giornata, quindi il "
-                "numero 12 esiste in più serate. La ristampa prende sempre quello "
-                "più recente e te lo dice nel messaggio, indicando la serata. Se ti "
-                "serve una serata passata, controlla prima la data nella scheda "
-                "Chiusura."
+                "numero 12 esiste in piu' giorni. La ristampa prende sempre quello "
+                "piu' recente e te lo dice nel messaggio, indicando il giorno."
             )),
         ],
     },
     {
-        "titolo": "Chiusura serata",
-        "breve": "Totali, distinta articoli e stampa del riepilogo",
+        "titolo": "Chiusura: giorni e serate",
+        "breve": "Il selettore Giorno/Serata, il filtro e le card cliccabili",
         "blocchi": [
             ("p", (
-                "A fine servizio la scheda Chiusura risponde alle tre domande del "
-                "responsabile: quanto si è incassato, quanti ordini sono stati "
-                "battuti, quanti pezzi sono usciti per ogni articolo."
+                "La scheda Chiusura risponde alle tre domande del responsabile: "
+                "quanto si e' incassato, quanti ordini sono stati battuti, quanti "
+                "pezzi sono usciti per ogni articolo."
             )),
-            ("ok", (
-                "I dati si caricano automaticamente all'apertura del programma e il "
-                "filtro si posiziona sulla serata più recente presente: aprendo il "
-                "programma a sagra finita vedi subito l'ultima serata, senza premere "
-                "nulla."
-            )),
-            ("steps", [
-                "Apri la scheda Chiusura: l'elenco delle serate è già caricato.",
-                (
-                    "Se vuoi rileggere i dati dopo aver battuto altri ordini, premi "
-                    "Aggiorna."
-                ),
-                (
-                    "Imposta il filtro con le tre caselle GG, MM e AAAA. A destra la "
-                    "distinta articoli si aggiorna da sola mentre scrivi."
-                ),
-                (
-                    "Controlla i numeri, poi premi Stampa Totali per far uscire il "
-                    "riepilogo sulla stampante selezionata."
-                ),
-            ]),
-            ("h", "Come si legge il filtro"),
+            ("h", "Giorno oppure Serata"),
             ("kv", [
-                ("24 / 11 / 2026", "Solo quella serata."),
-                ("vuoto / 11 / 2026", "Tutto il mese di novembre."),
-                ("vuoto / vuoto / 2026", "Tutto l'anno."),
-                ("tutte vuote", "Tutto lo storico disponibile."),
+                ("Giorno", (
+                    "Raggruppa per la data reale dell'ordine. E' il criterio "
+                    "predefinito: vedi una riga per ogni giornata, anche se il "
+                    "gestionale non ha ancora chiuso la cassa."
+                )),
+                ("Serata", (
+                    "Raggruppa per la sessione di cassa del gestionale. Una serata "
+                    "puo' accorpare piu' giorni se non e' stata eseguita la fine "
+                    "giornata: usala quando vuoi il totale esattamente come lo vede "
+                    "il gestionale."
+                )),
             ]),
-            ("h", "Da dove vengono i numeri"),
+            ("h", "L'elenco e il filtro"),
             ("ul", [
                 (
-                    "Il totale incassato è la somma degli importi pagati degli "
-                    "ordini del periodo scelto."
+                    "L'elenco mostra i dieci giorni piu' recenti: in sagra servono "
+                    "quelli, e la lista resta corta e immediata."
                 ),
-                "Il numero di ordini conta gli scontrini battuti, non i pezzi.",
                 (
-                    "La distinta articoli somma le quantità di ogni voce, raggruppate "
-                    "per nome: Birra media x62 significa sessantadue pezzi in tutto "
-                    "il periodo."
+                    "Per stampare o consultare una data piu' vecchia usa il filtro "
+                    "GG/MM/AAAA: il totale viene comunque calcolato sul periodo "
+                    "richiesto, non solo sui giorni in elenco."
+                ),
+                (
+                    "Clicca una card per selezionare quel giorno: il filtro si "
+                    "compila da solo e la distinta a destra si ricarica subito."
+                ),
+                (
+                    "Con il cursore dentro i campi del filtro, le frecce Su e Giu' "
+                    "scorrono l'elenco dei giorni."
+                ),
+                (
+                    "Lasciando vuoto il campo GG ottieni il mese intero; lasciando "
+                    "vuoto anche MM ottieni l'anno."
                 ),
             ]),
-            ("warn", (
-                "Se in cassa è stata usata la funzione di rettifica dopo aver "
-                "incassato, il totale può non coincidere con la somma delle righe: "
-                "dipende da come il gestionale registra la rettifica. Il programma "
-                "riporta fedelmente quello che è scritto negli ordini."
-            )),
+            ("steps", [
+                "Apri la scheda Chiusura: l'elenco e' gia' caricato all'avvio.",
+                (
+                    "Scegli Giorno o Serata dal selettore in alto, se ti serve "
+                    "l'altro criterio."
+                ),
+                "Clicca la card del giorno che ti interessa, oppure usa il filtro.",
+                (
+                    "Controlla distinta, coperti e pagamenti nel pannello a destra."
+                ),
+                "Premi Stampa Totali per far uscire il riepilogo sulla termica.",
+            ]),
             ("ok", (
-                "Puoi stampare il riepilogo anche più volte, per esempio una copia "
-                "per la cassa e una per la cucina: non altera nulla e non interferisce "
-                "con i talloncini."
+                "Puoi stampare lo stesso riepilogo quante volte vuoi, per esempio una "
+                "copia per la cassa e una per la cucina: non altera nulla e non "
+                "interferisce con i talloncini."
             )),
         ],
     },
     {
-        "titolo": "Stampante e modalità",
-        "breve": "Scegliere dove e come stampare",
+        "titolo": "Chiusura: come tornano i numeri",
+        "breve": "Distinta, coperti, pagamenti e omaggi senza sorprese",
+        "blocchi": [
+            ("h", "La riconciliazione in una riga"),
+            ("code", (
+                "TOTALE DISTINTA  +  COPERTI  =  INCASSO\n"
+                "(lo scarto che resta, se c'e', e' Sconti/rettifiche)"
+            )),
+            ("kv", [
+                ("TOTALE DISTINTA", (
+                    "Somma degli importi reali degli articoli venduti nel periodo, "
+                    "presi dal dettaglio dell'ordine: se un prezzo e' stato "
+                    "modificato a meta' serata, vale il prezzo di ogni singola "
+                    "vendita, non quello attuale di listino."
+                )),
+                ("COPERTI", (
+                    "Numero di coperti degli ordini paganti moltiplicato per "
+                    "l'importo unitario. Se il gestionale salva gia' l'importo "
+                    "coperti nell'ordine, vince quel valore; altrimenti conta "
+                    "l'Importo coperto impostato in Configurazione. I coperti si "
+                    "sommano alla distinta, non si sottraggono."
+                )),
+                ("Sconti/rettifiche", (
+                    "Compare solo se, dopo aver sommato i coperti, resta una "
+                    "differenza vera fra distinta e incasso: sconti, rettifiche o "
+                    "arrotondamenti del gestionale."
+                )),
+                ("PAGAMENTI", (
+                    "L'incasso ripartito per metodo, letto dalla tabella dei metodi "
+                    "di pagamento. Un ordine senza metodo indicato viene contato "
+                    "come Contanti, che e' il metodo predefinito del gestionale."
+                )),
+                ("OMAGGI", (
+                    "Gli ordini segnati come omaggio non entrano nell'incasso, nella "
+                    "distinta e nei coperti, esattamente come nei totali del "
+                    "gestionale. Compaiono in una sezione a parte, con il totale del "
+                    "singolo articolo, perche' il banco sappia cosa e' uscito senza "
+                    "essere pagato."
+                )),
+            ]),
+            ("warn", (
+                "Se l'importo coperto esce a zero ma sai di aver avuto coperti, "
+                "imposta Importo coperto nella scheda Configurazione: il gestionale "
+                "in alcuni impianti non salva quell'importo nell'ordine, e senza "
+                "unita' configurata il programma non puo' inventarsela."
+            )),
+            ("ok", (
+                "Nel pannello a destra vedi la stessa riconciliazione che finisce "
+                "sullo scontrino: distinta, coperti, eventuale scarto, incasso e "
+                "pagamenti. Schermo e carta dicono sempre la stessa cosa."
+            )),
+        ],
+    },
+    {
+        "titolo": "Personalizzazione stampe",
+        "breve": "Il tuo messaggio in coda allo scontrino di chiusura",
         "blocchi": [
             ("p", (
-                "La scheda Stampante contiene la tendina con le stampanti installate "
-                "sul computer. La selezione viene salvata nell'istante in cui la "
-                "cambi: non serve premere nulla per confermarla. Il pulsante Aggiorna "
-                "elenco rilegge le stampanti senza riavviare il programma, utile se la "
-                "termica è stata collegata da poco."
+                "La scheda Personalizzazione permette di scrivere un testo libero "
+                "che viene stampato in fondo allo scontrino di chiusura, dopo la "
+                "riga di saluto: un ringraziamento, il nome dell'associazione, un "
+                "appuntamento della prossima serata."
             )),
-            ("h", "Le due modalità, spiegate semplice"),
+            ("steps", [
+                "Apri la scheda Personalizzazione.",
+                (
+                    "Scrivi il testo nel riquadro: al massimo cinque righe, ognuna "
+                    "larga quanto lo scontrino (42 caratteri)."
+                ),
+                (
+                    "Guarda il contatore sotto al riquadro: dice quante righe stai "
+                    "usando su cinque."
+                ),
+                (
+                    "Controlla l'anteprima in basso: mostra le righe centrate come "
+                    "usciranno sulla carta."
+                ),
+                "Premi Salva testo: da quel momento ogni stampa di chiusura le include.",
+            ]),
+            ("kv", [
+                ("Limite righe", (
+                    "Cinque. Se provi ad andare oltre, la riga in piu' non viene "
+                    "accettata."
+                )),
+                ("Limite colonne", (
+                    "Quarantadue caratteri per riga, quanti ne sta in una riga dello "
+                    "scontrino da 80 mm. I caratteri in eccesso vengono scartati "
+                    "mentre scrivi."
+                )),
+                ("Allineamento", (
+                    "Le righe vengono centrate automaticamente sulla larghezza dello "
+                    "scontrino: non serve mettere spazi a mano."
+                )),
+                ("Dove finisce", (
+                    "Dopo Grazie e buona serata!, separato da una linea tratteggiata, "
+                    "prima del taglio."
+                )),
+            ]),
+            ("code", (
+                "; nel file di configurazione il testo e' salvato cosi':\n"
+                "[stampa]\n"
+                "note_fine_scontrino = Prima riga\\nSeconda riga"
+            )),
+            ("ok", (
+                "Se il riquadro resta vuoto, lo scontrino chiude con la sola riga di "
+                "saluto: la personalizzazione e' del tutto facoltativa."
+            )),
+        ],
+    },
+    {
+        "titolo": "Configurazione: stampante e modalita'",
+        "breve": "Dove e come stampare",
+        "blocchi": [
+            ("p", (
+                "La scheda Configurazione contiene la tendina con le stampanti "
+                "installate sul computer. La selezione viene salvata nell'istante in "
+                "cui la cambi: non serve premere nulla per confermarla. Il pulsante "
+                "Aggiorna elenco rilegge le stampanti senza riavviare il programma."
+            )),
+            ("h", "Le due modalita' di stampa"),
             ("kv", [
                 ("driver", (
                     "Il talloncino viene preparato da Windows, come una qualsiasi "
@@ -340,7 +531,7 @@ SEZIONI = [
                 )),
                 ("raw", (
                     "Il programma parla direttamente la lingua della stampante "
-                    "termica. Il taglio è garantito e il carattere grande è quello "
+                    "termica. Il taglio e' garantito e il carattere grande e' quello "
                     "nativo della stampante. Funziona solo con termiche da scontrino."
                 )),
             ]),
@@ -356,84 +547,54 @@ SEZIONI = [
                 ),
                 (
                     "Se anche in raw non taglia, la stampante potrebbe non avere la "
-                    "taglierina: la carta si strappa a mano sul bordo, il contenuto è "
+                    "taglierina: la carta si strappa a mano sul bordo, il contenuto e' "
                     "identico."
-                ),
-                (
-                    "Per una prova al volo senza termica puoi selezionare una "
-                    "stampante da ufficio in modalità driver: esce un foglio con il "
-                    "talloncino al centro, utile per verificare che il programma "
-                    "funzioni."
                 ),
             ]),
             ("warn", (
                 "Una stampante da ufficio o un convertitore PDF non possono produrre "
-                "talloncini tagliati. In modalità raw, anzi, non stampano nulla: "
-                "ricevono i dati, si svegliano e restano ferme. Se il TEST non produce "
-                "niente, controlla prima di tutto il nome della stampante."
-            )),
-            ("ok", (
-                "Il pulsante Stampa talloncino di TEST stampa sempre, anche quando "
-                "l'interruttore Abilita stampa talloncini è spento. Serve apposta per "
-                "provare la stampante durante una pausa."
+                "talloncini tagliati. In modalita' raw, anzi, non stampano nulla: "
+                "ricevono i dati, si svegliano e restano ferme. Se il TEST non "
+                "produce niente, controlla prima di tutto il nome della stampante."
             )),
         ],
     },
     {
-        "titolo": "Interruttori di servizio",
-        "breve": "Le tre caselle che governano il servizio",
+        "titolo": "Interruttori e importo coperto",
+        "breve": "Le caselle di servizio della scheda Configurazione",
         "blocchi": [
-            ("p", (
-                "Nella scheda Stampante ci sono tre caselle. Sono gli interruttori che "
-                "l'operatore usa davvero durante la serata: vale la pena conoscerli "
-                "bene."
-            )),
             ("h", "Abilita stampa talloncini"),
             ("p", (
-                "È l'interruttore generale. Spento, il programma continua a leggere gli "
-                "ordini e a tenere il conto, ma non manda nulla in stampa. Si spegne "
-                "per cambiare il rotolo, per una pausa, o quando la stampante ha un "
-                "problema e non vuoi accumulare lavori in coda."
+                "E' l'interruttore generale. Spento, il programma continua a leggere "
+                "gli ordini e a tenere il conto, ma non manda nulla in stampa. Si "
+                "spegne per cambiare il rotolo, per una pausa, o quando la stampante "
+                "ha un problema."
             )),
-            ("steps", [
-                "Spegni la casella prima di aprire la stampante.",
-                "Sostituisci il rotolo e richiudi lo sportello.",
-                "Riaccendi la casella.",
-                (
-                    "Per gli ordini emessi durante la pausa, usa la scheda Ristampa "
-                    "con il numero dei loro scontrini."
-                ),
-            ]),
             ("h", "Ignora ordini in CASSA VELOCE"),
             ("p", (
-                "La cassa veloce è quella in cui il cliente ritira direttamente al "
-                "banco, senza servizio al tavolo. Con la casella spuntata quegli ordini "
-                "non producono talloncini, perché il pezzo viene consegnato subito. Se "
-                "nella vostra organizzazione serve il talloncino anche per la cassa "
-                "veloce, togli la spunta."
+                "Con la casella spuntata gli ordini di cassa veloce non producono "
+                "talloncini, perche' il pezzo viene consegnato subito al banco. Se "
+                "nella vostra organizzazione serve il talloncino anche li', togli la "
+                "spunta."
             )),
             ("h", "Produci il file di log"),
             ("p", (
-                "Il log è il diario di servizio: ogni ordine letto e ogni talloncino "
-                "mandato in stampa vengono annotati con l'ora. Spengendolo il file "
-                "smette di crescere, ma il programma continua a lavorare normalmente. "
-                "Il passaggio viene comunque annotato con una riga di sospensione e una "
-                "di ripresa, così non restano buchi inspiegabili."
+                "Il diario di servizio: ogni ordine letto e ogni talloncino stampato "
+                "vengono annotati con l'ora. Prima di chiedere assistenza riattivalo "
+                "sempre e ripeti l'operazione che non funziona."
             )),
-            ("warn", (
-                "Prima di chiedere assistenza riattiva sempre il log e ripeti "
-                "l'operazione che non funziona: senza quelle righe è molto più "
-                "difficile capire dove si è fermato il programma."
+            ("h", "Importo coperto (EUR)"),
+            ("p", (
+                "Il prezzo unitario del coperto, per esempio 2.00. Serve alla scheda "
+                "Chiusura per calcolare l'importo coperti quando il gestionale non lo "
+                "salva gia' nell'ordine. Se il gestionale lo salva, quel valore vince "
+                "e questo campo resta inutilizzato."
             )),
             ("kv", [
                 ("Pausa o cambio rotolo", "Spegni Abilita stampa talloncini."),
                 ("Stampante in guasto", (
                     "Spegni Abilita stampa talloncini e usa una stampante di riserva "
                     "dalla tendina."
-                )),
-                ("Fine serata", (
-                    "Lascia tutto acceso: il programma si riposiziona da solo alla "
-                    "serata successiva."
                 )),
                 ("Richiesta di assistenza", (
                     "Riaccendi Produci il file di log e riprova l'operazione."
@@ -446,61 +607,39 @@ SEZIONI = [
         "breve": "Scegliere quali articoli generano i talloncini",
         "blocchi": [
             ("p", (
-                "Non tutti gli articoli hanno bisogno del talloncino singolo. Le birre "
-                "sì, un piatto di gnocchi no: quello va in cucina con la sua copia. La "
-                "scheda Articoli serve a scegliere."
+                "Non tutti gli articoli hanno bisogno del talloncino singolo. Le "
+                "birre si', un piatto di gnocchi no: quello va in cucina con la sua "
+                "copia. La scheda Articoli serve a scegliere."
             )),
             ("steps", [
                 "Scegli il Reparto di appoggio dalla tendina in alto.",
                 (
                     "Premi il pulsante Flagga tutti gli articoli con COPIA del reparto "
-                    "scelto: le caselle si allineano da sole a come è preparato il "
-                    "listino in cassa."
+                    "scelto: le caselle si allineano da sole al listino del "
+                    "gestionale."
                 ),
-                (
-                    "Rifinisci a mano le singole caselle, se qualche articolo va "
-                    "trattato diversamente."
-                ),
+                "Rifinisci a mano le singole caselle, se serve.",
                 (
                     "Usa la casella Filtra articoli per trovare una voce quando il "
-                    "listino è lungo: l'elenco si accorcia mentre scrivi."
+                    "listino e' lungo: l'elenco si accorcia mentre scrivi."
                 ),
-                (
-                    "Premi Salva articoli selezionati. Il contatore in alto a destra "
-                    "dice quanti articoli sono attivi."
-                ),
+                "Premi Salva articoli selezionati.",
             ]),
             ("h", "Il reparto di appoggio"),
             ("p", (
                 "Nel listino del gestionale ogni articolo ha una casella di copia per "
-                "ciascun reparto: Cliente, Cucina, Bar, Pizzeria, Rosticceria e i tre "
-                "reparti liberi. Il programma legge quelle caselle e ti permette di "
-                "scegliere quale usare come riferimento. La scelta consigliata è un "
-                "reparto libero, per esempio Reparto 3, così il flusso del Bar non "
-                "viene toccato."
+                "ciascun reparto. Il programma le legge e ti permette di scegliere "
+                "quale usare come riferimento. La scelta consigliata e' un reparto "
+                "libero, per esempio Reparto 3, cosi' il flusso del Bar non viene "
+                "toccato."
             )),
-            ("h", "Se aggiungi un articolo nuovo a sagra iniziata"),
-            ("steps", [
-                (
-                    "Aggiungi l'articolo al listino del gestionale e mettigli la "
-                    "spunta sul reparto di appoggio."
-                ),
-                "Torna nella scheda Articoli del programma.",
-                "Premi di nuovo Flagga tutti gli articoli con COPIA del reparto.",
-                (
-                    "Premi Salva articoli selezionati: da quel momento anche il nuovo "
-                    "articolo produce i talloncini."
-                ),
-            ]),
             ("ok", (
                 "La selezione si conserva anche se rinomini un articolo: il programma "
-                "memorizza l'identità dell'articolo, non la sua etichetta. Cambiare "
-                "Birra media in Birra media 0,4 non rompe niente."
+                "memorizza l'identita' dell'articolo, non la sua etichetta."
             )),
             ("warn", (
-                "Se non premi Salva articoli selezionati, le spunte restano solo sullo "
-                "schermo e vanno perse alla chiusura. Il pulsante di salvataggio è "
-                "l'ultimo della scheda."
+                "Se non premi Salva articoli selezionati, le spunte restano solo "
+                "sullo schermo e vanno perse alla chiusura."
             )),
         ],
     },
@@ -508,11 +647,6 @@ SEZIONI = [
         "titolo": "Preparare il gestionale",
         "breve": "I due interventi da fare in cassa, una volta sola",
         "blocchi": [
-            ("p", (
-                "Il programma lavora bene se il gestionale è preparato. Sono due "
-                "interventi dentro Gestione Stand Gastronomico, da fare una volta sola "
-                "e poi non ci si pensa più."
-            )),
             ("h", "1. Nel listino articoli"),
             ("steps", [
                 "Apri l'amministrazione del gestionale e vai al listino articoli.",
@@ -521,7 +655,7 @@ SEZIONI = [
                     "sulla copia del reparto di appoggio, per esempio Copia Reparto 3."
                 ),
                 (
-                    "Se non vuoi più vedere la riga cumulativa sulla stampante del "
+                    "Se non vuoi piu' vedere la riga cumulativa sulla stampante del "
                     "bar, togli a quegli stessi articoli la spunta Copia Bar."
                 ),
                 "Salva il listino.",
@@ -536,19 +670,11 @@ SEZIONI = [
                 ),
                 "Non toccare le assegnazioni di Cliente, Cucina e Bar.",
             ]),
-            ("h", "Il risultato a regime"),
-            ("p", (
-                "Il cliente ordina tre birre. Lo scontrino esce dalla stampante "
-                "Cliente. La copia Cucina esce se prevista. Il reparto di appoggio "
-                "produce la sua copia. Il programma, in parallelo, fa uscire tre "
-                "talloncini tagliati con il numero dello scontrino: il barista li "
-                "attacca ai bicchieri e non deve contare niente."
-            )),
             ("warn", (
                 "Non togliere Copia Bar agli articoli se al barista serve ancora la "
                 "riga cumulativa per capire il totale. I talloncini sono aggiuntivi: "
-                "potete tenerli entrambi, oppure decidere di avere solo i talloncini. "
-                "È una scelta di organizzazione del banco, non un obbligo tecnico."
+                "potete tenerli entrambi, oppure decidere di avere solo i "
+                "talloncini."
             )),
         ],
     },
@@ -558,59 +684,38 @@ SEZIONI = [
         "blocchi": [
             ("p", (
                 "Il programma tiene due file nella cartella C:\\sagra, la stessa del "
-                "gestionale. Non serve aprirli per lavorare, ma è utile sapere che "
-                "esistono e a cosa servono."
+                "gestionale. Non serve aprirli per lavorare, ma e' utile sapere che "
+                "esistono."
             )),
             ("kv", [
                 ("talloncini_daemon.ini", (
-                    "La configurazione: stampante scelta, modalità, articoli "
-                    "selezionati, interruttori e il punto in cui il programma è "
-                    "arrivato."
+                    "La configurazione: stampante, modalita', articoli, interruttori, "
+                    "importo coperto, note di fine scontrino e il punto in cui il "
+                    "programma e' arrivato."
                 )),
                 ("talloncini_daemon.log", (
-                    "Il diario di servizio, con l'ora di ogni operazione. È il file "
+                    "Il diario di servizio, con l'ora di ogni operazione. E' il file "
                     "da guardare quando qualcosa non va."
                 )),
             ]),
-            ("h", "Il contenuto della configurazione"),
             ("code", (
                 "[stampante]\n"
                 "nome = POS-80\n"
                 "modalita = driver\n"
                 "\n"
-                "[articoli]\n"
-                "ids = 4,7,12\n"
-                "nomi = Birra media, Birra piccola, Spritz\n"
-                "reparto_appoggio = reparto3\n"
-                "\n"
                 "[opzioni]\n"
                 "ignora_cassa_veloce = true\n"
                 "talloncini_attivi = true\n"
-                "log_attivo = true"
-            )),
-            ("h", "Leggere il diario"),
-            ("p", (
-                "Apri il file con Blocco note e guarda le ultime righe. Le tre cose che "
-                "contano sono: a quale database è collegato, qual è l'ultimo ordine "
-                "letto, quale articolo è stato mandato in stampa."
-            )),
-            ("code", (
-                "[28/11 18:56] Connesso al database [sqlite]\n"
-                "[28/11 18:56] Worker avviato.\n"
-                "[28/11 18:57] Stampato talloncino: Birra media (scontrino 12)\n"
-                "[28/11 18:57] Stampato talloncino: Birra media (scontrino 12)\n"
-                "[28/11 18:57] Stampato talloncino: Birra media (scontrino 12)"
-            )),
-            ("ok", (
-                "Se nel diario vedi le righe Stampato talloncino, il programma ha fatto "
-                "il suo lavoro: in quel caso il problema è nella stampante, non nel "
-                "software."
+                "log_attivo = true\n"
+                "importo_coperto = 2.00\n"
+                "\n"
+                "[stampa]\n"
+                "note_fine_scontrino = Pro Loco\\nGrazie volontari!"
             )),
             ("warn", (
                 "Non cancellare il file di configurazione fra una serata e l'altra: "
-                "contiene la memoria di cosa è già stato stampato. Cancellarlo "
-                "significa ripartire da zero. Se devi modificarlo, chiudi prima il "
-                "programma e riaprilo dopo."
+                "contiene la memoria di cosa e' gia' stato stampato. Se devi "
+                "modificarlo a mano, chiudi prima il programma e riaprilo dopo."
             )),
         ],
     },
@@ -618,36 +723,46 @@ SEZIONI = [
         "titolo": "Problemi e rimedi",
         "breve": "I casi reali, con la soluzione verificata",
         "blocchi": [
+            ("h", "Il totale non corrisponde a quello del gestionale"),
+            ("p", (
+                "Quasi sempre e' una delle tre voci che il programma tratta come il "
+                "gestionale: gli ordini omaggio sono esclusi dall'incasso, i coperti "
+                "sono sommati a parte, e gli importi articoli sono quelli reali delle "
+                "singole vendite. Controlla nella scheda Chiusura le righe COPERTI, "
+                "Sconti/rettifiche e la sezione OMAGGI: la somma deve chiudere "
+                "sull'INCASSO."
+            )),
+            ("h", "I coperti escono a zero"),
+            ("p", (
+                "Imposta Importo coperto nella scheda Configurazione. Se il tuo "
+                "gestionale salva gia' l'importo coperti nell'ordine, invece, "
+                "segnalalo: il programma preferisce quel valore e ignora l'unita' "
+                "configurata."
+            )),
+            ("h", "La sezione PAGAMENTI non compare"),
+            ("p", (
+                "Il database non ha la colonna del metodo di pagamento sugli ordini: "
+                "il programma lo scrive una volta nel diario e salta la sezione, "
+                "senza bloccarsi."
+            )),
             ("h", "Il TEST non stampa nulla"),
             ("p", (
-                "Nella maggior parte dei casi la stampante selezionata non è la "
-                "termica: una multifunzione o un convertitore PDF ricevono i dati, si "
-                "svegliano e non producono niente. Controlla il nome nella scheda "
-                "Stampante. Se il nome è giusto, prova a stampare una pagina di prova "
-                "dalle impostazioni stampanti di Windows: se non esce nemmeno quella, "
-                "il problema è di collegamento, non del programma."
-            )),
-            ("h", "La carta esce ma è bianca"),
-            ("p", (
-                "Il rotolo è montato al contrario. La carta termica scrive su un solo "
-                "lato: graffia la superficie con l'unghia, il lato che si segna è "
-                "quello che deve guardare verso la testina."
+                "Nella maggior parte dei casi la stampante selezionata non e' la "
+                "termica. Controlla il nome nella scheda Configurazione; se e' "
+                "giusto, stampa una pagina di prova dalle impostazioni di Windows."
             )),
             ("h", "Stampa ma non taglia"),
             ("ul", [
+                "Verifica che la stampante abbia la taglierina.",
+                "Passa dalla modalita' driver alla modalita' raw e ripeti il TEST.",
                 (
-                    "Verifica che la stampante abbia la taglierina: alcuni modelli da "
-                    "80 mm hanno solo il bordo per lo strappo manuale."
-                ),
-                "Passa dalla modalità driver alla modalità raw e ripeti il TEST.",
-                (
-                    "Se la stampante è stata installata da poco, apri le sue preferenze "
-                    "di stampa in Windows e cerca una voce di taglio a fine lavoro."
+                    "Se la stampante e' stata installata da poco, cerca nelle sue "
+                    "preferenze una voce di taglio a fine lavoro."
                 ),
             ]),
             ("h", "Gli ordini nuovi non producono talloncini"),
             ("steps", [
-                "Guarda la casella Abilita stampa talloncini: se è spenta, riaccendila.",
+                "Guarda la casella Abilita stampa talloncini: se e' spenta, riaccendila.",
                 (
                     "Controlla che l'articolo sia fra quelli selezionati nella scheda "
                     "Articoli e che tu abbia premuto Salva."
@@ -657,44 +772,22 @@ SEZIONI = [
                     "ordini in CASSA VELOCE."
                 ),
                 (
-                    "Guarda la barra di stato in basso: se il numero dell'ultimo ordine "
-                    "letto non cresce, il programma non sta vedendo la cassa. Chiudi e "
-                    "riapri il programma."
+                    "Guarda la barra di stato in basso: se il numero dell'ultimo "
+                    "ordine letto non cresce, chiudi e riapri il programma."
                 ),
             ]),
-            ("h", "La stampante non compare nella tendina"),
+            ("h", "Nella scheda Ristampa l'elenco e' vuoto o rosso"),
             ("p", (
-                "Premi Aggiorna elenco. Se continua a non comparire, la stampante non è "
-                "installata su quel computer: va installata dalle impostazioni "
-                "stampanti di Windows, con il suo driver, e poi si preme di nuovo "
-                "Aggiorna elenco."
+                "Il riquadro dice sempre da quale database sta leggendo. Se riporta "
+                "zero ordini, la cassa sta scrivendo altrove: correggi database_url "
+                "in C:\\sagra\\sagra.ini e riavvia. Se riporta un errore, il testo "
+                "del messaggio e' lo stesso che trovi nel diario."
             )),
-            ("h", "La coda di stampa è ingorgata"),
-            ("steps", [
-                "Apri Impostazioni, Bluetooth e dispositivi, Stampanti e scanner.",
-                "Seleziona la stampante e apri la coda di stampa.",
-                "Annulla i lavori bloccati, in particolare quelli molto vecchi.",
-                "Spegni e riaccendi la stampante, poi ripeti il TEST dal programma.",
-            ]),
             ("h", "Il programma non si apre"),
             ("p", (
-                "Aspetta qualche secondo: la prima apertura dopo l'accensione è più "
-                "lenta. Se compare una finestra di errore, leggila e annotala: quella "
-                "finestra è il modo in cui il programma ti sta spiegando cosa non ha "
-                "trovato. Poi controlla che la cartella C:\\sagra esista e che il "
-                "gestionale sia installato su quel computer."
-            )),
-            ("h", "Gli accenti sono strani"),
-            ("p", (
-                "Se Caffè diventa un simbolo incomprensibile, la stampante usa una "
-                "tabella di caratteri diversa. È una regolazione che va fatta "
-                "sull'installazione: annota quale articolo lo fa e segnalalo "
-                "all'assistenza, indicando il modello della stampante."
-            )),
-            ("warn", (
-                "Se il messaggio dice che il database non è raggiungibile, il problema "
-                "è di collegamento con la cassa, non di stampa. Verifica che il "
-                "gestionale funzioni e che la rete sia attiva, poi riapri il programma."
+                "Aspetta qualche secondo: la prima apertura dopo l'accensione e' piu' "
+                "lenta. Se compare una finestra di errore, leggila e annotala, poi "
+                "controlla che la cartella C:\\sagra esista."
             )),
         ],
     },
@@ -706,7 +799,7 @@ SEZIONI = [
             ("steps", [
                 "Accendi la termica, carica il rotolo, chiudi lo sportello.",
                 "Apri TallonciniDaemon prima di iniziare a battere ordini.",
-                "Controlla le spie in alto: database, modalità, stampante, LOG ON.",
+                "Controlla le spie in alto: database, modalita', stampante, LOG ON.",
                 "Premi Stampa talloncino di TEST e verifica il taglio.",
                 "Verifica che Abilita stampa talloncini sia spuntata.",
             ]),
@@ -722,77 +815,68 @@ SEZIONI = [
                 ("Articolo nuovo", (
                     "Listino del gestionale, poi scheda Articoli, Flagga tutti, Salva."
                 )),
-                ("Stampante bloccata", (
-                    "Spegni Abilita stampa talloncini, libera la coda di Windows, "
-                    "riaccendi e ripeti il TEST."
-                )),
-                ("Birre in arrivo a ondate", (
-                    "Nessuna azione: i talloncini escono nell'ordine in cui sono stati "
-                    "battuti gli ordini."
+                ("Messaggio per la serata", (
+                    "Scheda Personalizzazione: scrivi le righe e premi Salva testo; "
+                    "da li' in poi escono su ogni chiusura."
                 )),
             ]),
             ("h", "Chiusura"),
             ("steps", [
-                "Scheda Chiusura: i dati sono già caricati, imposta la data della serata.",
-                "Controlla totale incassato, numero ordini e distinta articoli.",
+                (
+                    "Scheda Chiusura: i dati sono gia' caricati, clicca il giorno o "
+                    "imposta il filtro."
+                ),
+                (
+                    "Controlla distinta, coperti, pagamenti e l'eventuale sezione "
+                    "omaggi."
+                ),
                 "Premi Stampa Totali e consegna il riepilogo al responsabile.",
                 "Esegui la fine giornata nel gestionale, come sempre.",
                 (
-                    "Il programma può restare aperto: alla serata successiva si "
+                    "Il programma puo' restare aperto: al giorno successivo si "
                     "riposiziona da solo e non ristampa lo storico."
                 ),
             ]),
-            ("ok", (
-                "Non serve chiudere il programma a fine serata e non serve "
-                "riconfigurarlo la sera dopo: stampante, articoli e interruttori restano "
-                "memorizzati."
-            )),
         ],
     },
     {
         "titolo": "Domande frequenti",
-        "breve": "Le risposte che servono più spesso",
+        "breve": "Le risposte che servono piu' spesso",
         "blocchi": [
             ("kv", [
-                ("Devo modificare il gestionale?", (
-                    "Solo nel listino e nella assegnazione delle stampanti, una volta "
-                    "sola. Il programma non tocca i dati della cassa."
+                ("Perche' vedo solo dieci giorni?", (
+                    "L'elenco mostra i dieci piu' recenti per restare immediato. Per "
+                    "una data piu' vecchia usa il filtro GG/MM/AAAA: totale e "
+                    "distinta vengono calcolati sul periodo richiesto."
                 )),
-                ("Funziona con gli ordini presi dai camerieri?", (
-                    "Sì: anche gli ordini presi con l'app finiscono negli stessi ordini "
-                    "della cassa e vengono intercettati."
+                ("Giorno o Serata: quale uso?", (
+                    "Giorno per la cassa quotidiana, Serata quando vuoi il totale "
+                    "esattamente come lo conta il gestionale, fine giornata compresa."
+                )),
+                ("Gli omaggi dove finiscono?", (
+                    "Fuori dall'incasso, come nel gestionale. Li trovi elencati in "
+                    "fondo allo scontrino, solo per promemoria."
+                )),
+                ("Posso cambiare il messaggio finale?", (
+                    "Si', nella scheda Personalizzazione: cinque righe al massimo, "
+                    "centrate automaticamente."
+                )),
+                ("Il totale articoli non suma con l'incasso?", (
+                    "Manca il coperto: verifica la riga COPERTI e l'Importo coperto in "
+                    "Configurazione. Lo scarto residuo, se resta, e' indicato come "
+                    "Sconti/rettifiche."
                 )),
                 ("Se chiudo il programma perdo dei talloncini?", (
-                    "Quelli emessi mentre era chiuso sì, ma al riavvio il programma "
+                    "Quelli emessi mentre era chiuso si', ma al riavvio il programma "
                     "recupera da solo gli ordini mancanti."
                 )),
                 ("Posso usarlo su due casse?", (
-                    "Sì, ma ogni programma deve stampare su una stampante diversa. Due "
-                    "programmi sulla stessa stampante producono talloncini doppi."
-                )),
-                ("Quanto tempo passa fra ordine e talloncino?", (
-                    "Un paio di secondi. Se serve più tempo, guarda la coda di stampa "
-                    "di Windows."
-                )),
-                ("Il taglio è obbligatorio?", (
-                    "No: senza taglierina la carta si strappa a mano sul bordo. Il "
-                    "contenuto del talloncino è identico."
-                )),
-                ("Posso provare senza termica?", (
-                    "Sì, scegliendo una stampante da ufficio in modalità driver: esce "
-                    "un foglio con il talloncino al centro."
+                    "Si', ma ogni programma deve stampare su una stampante diversa: "
+                    "due programmi sulla stessa stampante producono talloncini doppi."
                 )),
                 ("Come aggiorno il programma?", (
-                    "Sostituendo l'icona del programma con la versione nuova. La "
-                    "configurazione in C:\\sagra resta e non perdi le impostazioni."
-                )),
-                ("I talloncini sostituiscono lo scontrino?", (
-                    "No. Lo scontrino del cliente e le copie ai reparti continuano a "
-                    "uscire dal gestionale."
-                )),
-                ("Posso ristampare tutta la serata?", (
-                    "Non con un pulsante: la ristampa lavora su un ordine per volta, "
-                    "per evitare uscite involontarie di centinaia di talloncini."
+                    "Sostituendo l'eseguibile con la versione nuova. La configurazione "
+                    "in C:\\sagra resta e non perdi le impostazioni."
                 )),
             ]),
         ],
@@ -801,28 +885,23 @@ SEZIONI = [
         "titolo": "Chiedere assistenza",
         "breve": "Cosa preparare per farsi aiutare subito",
         "blocchi": [
-            ("p", (
-                "Quando qualcosa non si risolve con i rimedi di questo manuale, prepara "
-                "queste informazioni: permettono di capire subito se il problema è nel "
-                "programma, nella stampante o nel collegamento con la cassa."
-            )),
             ("steps", [
-                "Riaccendi la casella Produci il file di log nella scheda Stampante.",
+                "Riaccendi la casella Produci il file di log in Configurazione.",
                 "Ripeti l'operazione che non funziona, annotando l'ora esatta.",
                 "Fai una copia delle ultime righe di C:\\sagra\\talloncini_daemon.log.",
                 (
-                    "Annota il nome della stampante e la modalità che leggi nelle spie "
-                    "in alto."
+                    "Annota il nome della stampante e la modalita' che leggi nelle "
+                    "spie in alto."
                 ),
                 (
                     "Descrivi cosa vedi: niente carta, carta bianca, carta senza "
-                    "taglio, messaggio rosso, programma che non si apre."
+                    "taglio, messaggio rosso, totale che non torna."
                 ),
             ]),
             ("h", "Le tre domande a cui il diario risponde"),
             ("kv", [
                 ("Il programma vede la cassa?", (
-                    "C'è una riga Connesso al database all'apertura."
+                    "C'e' una riga Connesso al database all'apertura."
                 )),
                 ("Il programma legge gli ordini?", (
                     "La barra di stato in basso mostra l'ultimo ordine letto, e il "
@@ -834,14 +913,9 @@ SEZIONI = [
                 )),
             ]),
             ("ok", (
-                "Se tutte e tre le risposte sono sì, il software sta lavorando: "
+                "Se tutte e tre le risposte sono si', il software sta lavorando: "
                 "concentra i controlli sulla stampante, sul rotolo e sulla coda di "
                 "stampa di Windows."
-            )),
-            ("warn", (
-                "Non inviare il file di configurazione se contiene l'indirizzo di "
-                "collegamento alla cassa con le credenziali: per l'assistenza bastano "
-                "il diario, il nome della stampante e la descrizione di cosa vedi."
             )),
         ],
     },
@@ -866,9 +940,6 @@ def _testo_sezione(sezione):
     return " ".join(parti).lower()
 
 
-_TESTI_SEZIONI = [_testo_sezione(s) for s in SEZIONI]
-
-
 class WikiWindow(ctk.CTkToplevel):
     """Manuale operativo: indice a sinistra, contenuto a destra, ricerca in alto."""
 
@@ -887,8 +958,6 @@ class WikiWindow(ctk.CTkToplevel):
         self._indice = list(range(len(SEZIONI)))
         self._corrente = 0
         self._bottoni = {}
-        self._fonts = {}
-        self._ultima_query = ""
 
         self._build_header()
         self._build_body()
@@ -907,11 +976,6 @@ class WikiWindow(ctk.CTkToplevel):
         self.after(220, self._centra)
         self.after(250, self.lift)
         self.after(280, self.focus_force)
-
-    def _f(self, chiave, **kw):
-        if chiave not in self._fonts:
-            self._fonts[chiave] = ctk.CTkFont(**kw)
-        return self._fonts[chiave]
 
     # ------------------------------ geometria ------------------------------
     def _centra(self):
@@ -933,30 +997,30 @@ class WikiWindow(ctk.CTkToplevel):
         testi.pack(side="left", padx=12, pady=6)
         ctk.CTkLabel(
             testi, text="MANUALE D'USO",
-            font=self._f("titolo", size=17, weight="bold"), text_color=PALETTE["amber"],
+            font=ctk.CTkFont(size=17, weight="bold"), text_color=PALETTE["amber"],
         ).pack(anchor="w")
         ctk.CTkLabel(
             testi, text="Guida operativa per il servizio di sagra",
-            font=self._f("s11", size=11), text_color=PALETTE["muted"],
+            font=ctk.CTkFont(size=11), text_color=PALETTE["muted"],
         ).pack(anchor="w")
 
         ctk.CTkButton(
             head, text="✕", width=30, height=28, corner_radius=8,
             fg_color=PALETTE["overlay"], hover_color=PALETTE["red"],
-            text_color=PALETTE["paper"], font=self._f("x", size=13, weight="bold"),
+            text_color=PALETTE["paper"], font=ctk.CTkFont(size=13, weight="bold"),
             command=self.destroy,
         ).pack(side="right", padx=(6, 12), pady=6)
 
         self.entry_cerca = ctk.CTkEntry(
             head, width=196, height=28, placeholder_text="Cerca nel manuale...",
-            font=self._f("s11", size=11),
+            font=ctk.CTkFont(size=11),
         )
         self.entry_cerca.pack(side="right", padx=6, pady=6)
         self.entry_cerca.bind("<KeyRelease>", lambda e: self._cerca())
 
         self.lbl_risultati = ctk.CTkLabel(
             head, text=f"{len(SEZIONI)} capitoli",
-            font=self._f("b10", size=10, weight="bold"), text_color=PALETTE["blue"],
+            font=ctk.CTkFont(size=10, weight="bold"), text_color=PALETTE["blue"],
         )
         self.lbl_risultati.pack(side="right", padx=6)
 
@@ -970,7 +1034,7 @@ class WikiWindow(ctk.CTkToplevel):
         lato.pack(side="left", fill="y", padx=(0, 6))
         lato.pack_propagate(False)
         ctk.CTkLabel(
-            lato, text="INDICE", font=self._f("b10", size=10, weight="bold"),
+            lato, text="INDICE", font=ctk.CTkFont(size=10, weight="bold"),
             text_color=PALETTE["muted"],
         ).pack(anchor="w", padx=12, pady=(10, 4))
 
@@ -991,19 +1055,19 @@ class WikiWindow(ctk.CTkToplevel):
         foot.pack(fill="x", padx=10, pady=(4, 8))
 
         ctk.CTkLabel(
-            foot, text="Ctrl+F cerca · PagSu/PagGiù cambia capitolo · Esc chiude",
-            font=self._f("s10", size=10), text_color=PALETTE["muted"],
+            foot, text="Ctrl+F cerca · PagSu/PagGiu' cambia capitolo · Esc chiude",
+            font=ctk.CTkFont(size=10), text_color=PALETTE["muted"],
         ).pack(side="left", padx=12, pady=7)
 
         ctk.CTkButton(
             foot, text="Chiudi", width=78, height=28,
-            font=self._f("s11", size=11), command=self.destroy,
+            font=ctk.CTkFont(size=11), command=self.destroy,
         ).pack(side="right", padx=(6, 12), pady=6)
 
         self.btn_next = ctk.CTkButton(
             foot, text="Successivo ▸", width=106, height=28,
             fg_color=PALETTE["overlay"], hover_color=PALETTE["amber_deep"],
-            text_color=PALETTE["paper"], font=self._f("s11", size=11),
+            text_color=PALETTE["paper"], font=ctk.CTkFont(size=11),
             command=lambda: self._passo(1),
         )
         self.btn_next.pack(side="right", padx=3, pady=6)
@@ -1011,13 +1075,13 @@ class WikiWindow(ctk.CTkToplevel):
         self.btn_prev = ctk.CTkButton(
             foot, text="◂ Precedente", width=106, height=28,
             fg_color=PALETTE["overlay"], hover_color=PALETTE["amber_deep"],
-            text_color=PALETTE["paper"], font=self._f("s11", size=11),
+            text_color=PALETTE["paper"], font=ctk.CTkFont(size=11),
             command=lambda: self._passo(-1),
         )
         self.btn_prev.pack(side="right", padx=3, pady=6)
 
         self.lbl_posizione = ctk.CTkLabel(
-            foot, text="", font=self._f("b10", size=10, weight="bold"),
+            foot, text="", font=ctk.CTkFont(size=10, weight="bold"),
             text_color=PALETTE["amber"],
         )
         self.lbl_posizione.pack(side="right", padx=8)
@@ -1031,7 +1095,7 @@ class WikiWindow(ctk.CTkToplevel):
         if not self._indice:
             ctk.CTkLabel(
                 self.nav, text="Nessun capitolo\ncorrisponde alla ricerca.",
-                font=self._f("s11", size=11), text_color=PALETTE["muted"], justify="left",
+                font=ctk.CTkFont(size=11), text_color=PALETTE["muted"], justify="left",
             ).pack(anchor="w", padx=8, pady=10)
             return
 
@@ -1040,7 +1104,7 @@ class WikiWindow(ctk.CTkToplevel):
                 self.nav, text=f"{numero:02d}  {SEZIONI[idx]['titolo']}",
                 anchor="w", height=30, corner_radius=6,
                 fg_color="transparent", hover_color=PALETTE["overlay"],
-                text_color=PALETTE["muted"], font=self._f("s11", size=11),
+                text_color=PALETTE["muted"], font=ctk.CTkFont(size=11),
                 command=lambda i=idx: self._mostra(i),
             )
             btn.pack(fill="x", padx=2, pady=2)
@@ -1052,18 +1116,14 @@ class WikiWindow(ctk.CTkToplevel):
             btn.configure(
                 fg_color=PALETTE["amber_deep"] if attivo else "transparent",
                 text_color=PALETTE["paper"] if attivo else PALETTE["muted"],
-                font=self._f("b11" if attivo else "s11", size=11,
-                             weight="bold" if attivo else "normal"),
+                font=ctk.CTkFont(size=11, weight="bold" if attivo else "normal"),
             )
 
     def _cerca(self):
         query = self.entry_cerca.get().strip().lower()
-        if query == self._ultima_query:
-            return
-        self._ultima_query = query
         if query:
             self._indice = [
-                i for i, testo in enumerate(_TESTI_SEZIONI) if query in testo
+                i for i, s in enumerate(SEZIONI) if query in _testo_sezione(s)
             ]
         else:
             self._indice = list(range(len(SEZIONI)))
@@ -1083,16 +1143,16 @@ class WikiWindow(ctk.CTkToplevel):
         self._svuota()
         ctk.CTkLabel(
             self.contenuto, text="Nessun risultato",
-            font=self._f("b16", size=16, weight="bold"), text_color=PALETTE["amber"],
+            font=ctk.CTkFont(size=16, weight="bold"), text_color=PALETTE["amber"],
         ).pack(anchor="w", pady=(6, 4))
         ctk.CTkLabel(
             self.contenuto,
             text=(
                 f"Nessun capitolo contiene \"{self.entry_cerca.get().strip()}\". "
-                "Prova con una parola più corta: taglio, stampante, ristampa, rotolo, "
-                "chiusura, log."
+                "Prova con una parola piu' corta: taglio, stampante, ristampa, "
+                "coperti, omaggi, pagamenti, note."
             ),
-            font=self._f("s12", size=12), text_color=PALETTE["muted"],
+            font=ctk.CTkFont(size=12), text_color=PALETTE["muted"],
             wraplength=self.LARGHEZZA_TESTO, justify="left",
         ).pack(anchor="w")
         self.lbl_posizione.configure(text="0 / 0")
@@ -1118,12 +1178,12 @@ class WikiWindow(ctk.CTkToplevel):
 
         ctk.CTkLabel(
             self.contenuto, text=sezione["titolo"],
-            font=self._f("b19", size=19, weight="bold"), text_color=PALETTE["amber"],
+            font=ctk.CTkFont(size=19, weight="bold"), text_color=PALETTE["amber"],
             wraplength=self.LARGHEZZA_TESTO, justify="left",
         ).pack(anchor="w", pady=(2, 0))
         ctk.CTkLabel(
             self.contenuto, text=sezione["breve"],
-            font=self._f("s11", size=11), text_color=PALETTE["muted"],
+            font=ctk.CTkFont(size=11), text_color=PALETTE["muted"],
             wraplength=self.LARGHEZZA_TESTO, justify="left",
         ).pack(anchor="w", pady=(0, 8))
         ctk.CTkFrame(
@@ -1151,7 +1211,7 @@ class WikiWindow(ctk.CTkToplevel):
     def _blocco(self, tipo, corpo):
         if tipo == "p":
             ctk.CTkLabel(
-                self.contenuto, text=corpo, font=self._f("s12", size=12),
+                self.contenuto, text=corpo, font=ctk.CTkFont(size=12),
                 text_color=PALETTE["paper"],
                 wraplength=self.LARGHEZZA_TESTO, justify="left",
             ).pack(anchor="w", pady=(0, 8))
@@ -1159,7 +1219,7 @@ class WikiWindow(ctk.CTkToplevel):
         elif tipo == "h":
             ctk.CTkLabel(
                 self.contenuto, text=corpo,
-                font=self._f("b13", size=13, weight="bold"), text_color=PALETTE["blue"],
+                font=ctk.CTkFont(size=13, weight="bold"), text_color=PALETTE["blue"],
                 wraplength=self.LARGHEZZA_TESTO, justify="left",
             ).pack(anchor="w", pady=(6, 4))
 
@@ -1168,11 +1228,11 @@ class WikiWindow(ctk.CTkToplevel):
                 riga = ctk.CTkFrame(self.contenuto, fg_color="transparent")
                 riga.pack(fill="x", pady=1)
                 ctk.CTkLabel(
-                    riga, text="▸", font=self._f("b12", size=12, weight="bold"),
+                    riga, text="▸", font=ctk.CTkFont(size=12, weight="bold"),
                     text_color=PALETTE["amber"], width=16,
                 ).pack(side="left", anchor="n")
                 ctk.CTkLabel(
-                    riga, text=voce, font=self._f("s12", size=12),
+                    riga, text=voce, font=ctk.CTkFont(size=12),
                     text_color=PALETTE["paper"],
                     wraplength=self.LARGHEZZA_TESTO - 22, justify="left",
                 ).pack(side="left", fill="x", expand=True)
@@ -1184,10 +1244,10 @@ class WikiWindow(ctk.CTkToplevel):
                 ctk.CTkLabel(
                     riga, text=str(numero), width=22, height=22, corner_radius=11,
                     fg_color=PALETTE["amber_deep"], text_color=PALETTE["paper"],
-                    font=self._f("b11", size=11, weight="bold"),
+                    font=ctk.CTkFont(size=11, weight="bold"),
                 ).pack(side="left", anchor="n", padx=(0, 6))
                 ctk.CTkLabel(
-                    riga, text=voce, font=self._f("s12", size=12),
+                    riga, text=voce, font=ctk.CTkFont(size=12),
                     text_color=PALETTE["paper"],
                     wraplength=self.LARGHEZZA_TESTO - 30, justify="left",
                 ).pack(side="left", fill="x", expand=True)
@@ -1198,12 +1258,12 @@ class WikiWindow(ctk.CTkToplevel):
                     self.contenuto, fg_color=PALETTE["surface2"], corner_radius=6)
                 card.pack(fill="x", pady=2)
                 ctk.CTkLabel(
-                    card, text=chiave, font=self._f("b12", size=12, weight="bold"),
+                    card, text=chiave, font=ctk.CTkFont(size=12, weight="bold"),
                     text_color=PALETTE["amber"],
                     wraplength=self.LARGHEZZA_TESTO - 24, justify="left",
                 ).pack(anchor="w", padx=10, pady=(6, 0))
                 ctk.CTkLabel(
-                    card, text=valore, font=self._f("s11", size=11),
+                    card, text=valore, font=ctk.CTkFont(size=11),
                     text_color=PALETTE["paper"],
                     wraplength=self.LARGHEZZA_TESTO - 24, justify="left",
                 ).pack(anchor="w", padx=10, pady=(0, 6))
@@ -1217,18 +1277,18 @@ class WikiWindow(ctk.CTkToplevel):
             barra = ctk.CTkFrame(box, fg_color="transparent")
             barra.pack(fill="x", padx=8, pady=(6, 0))
             ctk.CTkLabel(
-                barra, text="ESEMPIO", font=self._f("b9", size=9, weight="bold"),
+                barra, text="ESEMPIO", font=ctk.CTkFont(size=9, weight="bold"),
                 text_color=PALETTE["muted"],
             ).pack(side="left")
             btn = ctk.CTkButton(
                 barra, text="Copia", width=58, height=22, corner_radius=6,
                 fg_color=PALETTE["overlay"], hover_color=PALETTE["amber_deep"],
-                text_color=PALETTE["paper"], font=self._f("s10", size=10),
+                text_color=PALETTE["paper"], font=ctk.CTkFont(size=10),
             )
             btn.configure(command=lambda t=corpo, b=btn: self._copia(t, b))
             btn.pack(side="right")
             ctk.CTkLabel(
-                box, text=corpo, font=self._f("m11", family="Consolas", size=11),
+                box, text=corpo, font=ctk.CTkFont(family="Consolas", size=11),
                 text_color=PALETTE["green"], justify="left", anchor="w",
                 wraplength=self.LARGHEZZA_TESTO - 24,
             ).pack(fill="x", padx=10, pady=(2, 8))
@@ -1245,7 +1305,7 @@ class WikiWindow(ctk.CTkToplevel):
     def _blocco_ticket(self, dati):
         """Anteprima dei talloncini su carta termica: il soggetto del programma."""
         ctk.CTkLabel(
-            self.contenuto, text=dati["caption"], font=self._f("s11", size=11),
+            self.contenuto, text=dati["caption"], font=ctk.CTkFont(size=11),
             text_color=PALETTE["muted"],
             wraplength=self.LARGHEZZA_TESTO, justify="left",
         ).pack(anchor="w", pady=(2, 6))
@@ -1261,23 +1321,23 @@ class WikiWindow(ctk.CTkToplevel):
             scontrino.pack(side="left", padx=(0, 8))
             ctk.CTkLabel(
                 scontrino, text="- - - - - - - - - - - -",
-                font=self._f("m9", family="Consolas", size=9),
+                font=ctk.CTkFont(family="Consolas", size=9),
                 text_color=PALETTE["muted"],
             ).pack(padx=8, pady=(6, 2))
             ctk.CTkLabel(
                 scontrino, text=righe[0],
-                font=self._f("mb13", family="Consolas", size=13, weight="bold"),
+                font=ctk.CTkFont(family="Consolas", size=13, weight="bold"),
                 text_color=PALETTE["ink"],
             ).pack(padx=8)
             for riga in righe[1:]:
                 ctk.CTkLabel(
                     scontrino, text=riga,
-                    font=self._f("m11", family="Consolas", size=11),
+                    font=ctk.CTkFont(family="Consolas", size=11),
                     text_color=PALETTE["ink"],
                 ).pack(padx=8)
             ctk.CTkLabel(
                 scontrino, text="- - - - - - - - - - - -",
-                font=self._f("m9", family="Consolas", size=9),
+                font=ctk.CTkFont(family="Consolas", size=9),
                 text_color=PALETTE["muted"],
             ).pack(padx=8, pady=(2, 6))
 
@@ -1288,11 +1348,11 @@ class WikiWindow(ctk.CTkToplevel):
         )
         box.pack(fill="x", pady=(2, 8))
         ctk.CTkLabel(
-            box, text=etichetta, font=self._f("b9", size=9, weight="bold"),
+            box, text=etichetta, font=ctk.CTkFont(size=9, weight="bold"),
             text_color=colore,
         ).pack(anchor="w", padx=10, pady=(6, 0))
         ctk.CTkLabel(
-            box, text=testo, font=self._f("s11", size=11),
+            box, text=testo, font=ctk.CTkFont(size=11),
             text_color=PALETTE["paper"],
             wraplength=self.LARGHEZZA_TESTO - 24, justify="left",
         ).pack(anchor="w", padx=10, pady=(0, 8))
