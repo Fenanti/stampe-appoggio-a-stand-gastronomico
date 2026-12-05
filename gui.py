@@ -9,12 +9,14 @@ sempre da quale database stanno leggendo: un elenco vuoto non e' mai un
 silenzio inspiegabile.
 
 Fluidita': card costruite a lotti e ricolorate solo quando cambia la
-selezione; checkbox create all'apertura della scheda, a lotti; font condivisi;
-hover e barra di stato ridisegnano solo se il valore cambia davvero.
+selezione; checkbox create all'apertura della scheda, a lotti; distinta
+disegnata con una label per categoria invece di una per riga; font
+condivisi; hover e barra di stato ridisegnano solo se il valore cambia.
 """
 import threading
 import time
 import traceback
+from contextlib import suppress
 
 import customtkinter as ctk
 
@@ -23,6 +25,7 @@ from chiusura import (
     criteri_disponibili,
     fetch_articoli_venduti,
     fetch_riepilogo_serate,
+    fetch_totale_periodo,
 )
 from configurazione import Config
 from database import DB
@@ -103,11 +106,13 @@ class App(ctk.CTk):
 
     # ============================== util ==============================
     def _f(self, chiave, **kw):
+        """Font condivisi: crearne uno per widget costa piu' del disegno."""
         if chiave not in self._fonts:
             self._fonts[chiave] = ctk.CTkFont(**kw)
         return self._fonts[chiave]
 
     def _chip(self, parent, colore, larghezza=4, altezza=16):
+        """Tacca colorata: sostituisce le emoji, che molti font non hanno."""
         return ctk.CTkFrame(parent, fg_color=colore, corner_radius=2,
                             width=larghezza, height=altezza)
 
@@ -301,7 +306,11 @@ class App(ctk.CTk):
                          wraplength=620, justify="left").pack(side="left", padx=8)
             return
 
-        ha_totale = bool(righe) and "totale" in righe[0].keys()
+        # sqlite3.Row itera sui valori, non sulle chiavi: il set delle chiavi
+        # va estratto esplicitamente, altrimenti il test riesce solo su PostgreSQL.
+        chiavi = set(righe[0].keys()) if righe else set()
+        ha_totale = "totale" in chiavi
+
         firma = tuple((r["progressivo"], r["giorno"],
                        round(float(r["totale"] or 0), 2) if ha_totale else 0)
                       for r in righe)
@@ -318,8 +327,8 @@ class App(ctk.CTk):
             ctk.CTkLabel(
                 self.chips,
                 text=f"Nessun ordine in questo database ({origine}). "
-                     "Se la cassa sta scrivendo altrove, correggi database_url "
-                     "in C:\\sagra\\sagra.ini e riavvia.",
+                     r"Se la cassa sta scrivendo altrove, correggi database_url "
+                     r"in C:\sagra\sagra.ini e riavvia.",
                 text_color=PALETTE["muted"], font=self._f("chip", size=11),
                 wraplength=620, justify="left").pack(side="left", padx=8, pady=4)
             return
@@ -630,6 +639,7 @@ class App(ctk.CTk):
         self._costruisci_card_lotto(self._card_gen)
 
     def _costruisci_card_lotto(self, gen):
+        """Un lotto per giro di event loop: la finestra resta reattiva."""
         if gen != self._card_gen:
             return
         self._card_job = None
@@ -677,10 +687,9 @@ class App(ctk.CTk):
 
         for w in (card, interno, testa, tacca, lbl_data, badge, lbl_ordini, lbl_totale):
             w.bind("<Button-1>", lambda e, d=data: self._seleziona_serata(d))
-            try:
+            # il cursore e' cosmetico: se il widget non lo espone si prosegue
+            with suppress(Exception):
                 w.configure(cursor="hand2")
-            except Exception:  # noqa: BLE001 - non tutti i widget hanno cursor
-                pass
 
         def entra(_e=None, d=data):
             rif = self._card.get(d)
@@ -726,6 +735,7 @@ class App(ctk.CTk):
             r["badge"].pack_forget()
 
     def _aggiorna_selezione_card(self):
+        """Ridisegna solo la card che si accende e quella che si spegne."""
         nuova = self._serata_attiva()
         if nuova == self._card_attiva:
             return
@@ -755,6 +765,7 @@ class App(ctk.CTk):
                          wraplength=250, justify="left").pack(anchor="w", padx=6, pady=10)
 
     def _disegna_distinta(self):
+        """Una label per categoria, non una per riga: meno widget, stessa resa."""
         mono = self._f("mono12", family="Consolas", size=12)
         mono11 = self._f("mono11", family="Consolas", size=11)
         mono_tot = self._f("mono12b", family="Consolas", size=12, weight="bold")
@@ -832,21 +843,23 @@ class App(ctk.CTk):
             self.lbl_stato_chiusura.configure(text="Inserisci almeno anno e mese",
                                               text_color=PALETTE["red"])
             return
-        nel_periodo = [s for s in self.riepilogo_serate
-                       if s.data_serata.startswith(pattern)]
-        totale = sum(s.totale_incasso for s in nel_periodo)
-        titolo = "TOTALI GIORNO" if self.per_giorno else "TOTALI SERATA"
-        layout = costruisci_layout_stampa(pattern, totale, self.articoli_venduti,
-                                          titolo=titolo)
         self.btn_stampa_chiusura.configure(state="disabled", text="Stampa...")
-        threading.Thread(target=self._stampa_chiusura_thread, args=(layout,),
-                         daemon=True).start()
+        threading.Thread(
+            target=self._stampa_chiusura_thread,
+            args=(pattern, self.per_giorno, list(self.articoli_venduti)),
+            daemon=True).start()
 
-    def _stampa_chiusura_thread(self, layout):
+    def _stampa_chiusura_thread(self, pattern, per_giorno, articoli):
         try:
+            # il totale viene dal database, non dalle card a schermo: l'elenco
+            # mostra solo i giorni recenti, ma si puo' stampare qualunque data
+            totale = fetch_totale_periodo(self.db, pattern, per_giorno)
+            titolo = "TOTALI GIORNO" if per_giorno else "TOTALI SERATA"
+            layout = costruisci_layout_stampa(pattern, totale, articoli, titolo=titolo)
             stampa_testo(self.cfg.modalita_stampa, self.cfg.stampante, layout)
             self.after(0, lambda: self.lbl_stato_chiusura.configure(
-                text="Stampa inviata", text_color=PALETTE["green"]))
+                text=f"Stampa inviata · incasso EUR {totale:.2f}",
+                text_color=PALETTE["green"]))
         except Exception:  # noqa: BLE001 - la GUI non deve morire
             log(traceback.format_exc())
             self.after(0, lambda: self.lbl_stato_chiusura.configure(
@@ -904,6 +917,7 @@ class App(ctk.CTk):
         self._aggiorna_conteggio()
 
     def _carica_articoli(self):
+        """Carica solo i dati: i widget nascono quando la scheda viene aperta."""
         self.articoli = []
         self.checks = {}
         self._sospendi_conteggio = True

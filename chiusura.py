@@ -6,6 +6,11 @@ Due criteri di raggruppamento, selezionabili dall'interfaccia:
     accorpare piu' giorni se non e' stata eseguita la fine giornata.
 Distinta e riepilogo usano sempre lo stesso criterio, cosi' i numeri tornano.
 
+L'elenco mostra solo i giorni piu' recenti (LIMITE_GIORNI): in sagra servono
+quelli, e una lista corta si disegna in un lampo. Il totale di un periodo
+qualsiasi si chiede invece al database, cosi' stampare una data storica non
+dipende da quanto e' lungo l'elenco a schermo.
+
 Layout di stampa a tre colonne fisse: 42 su carta 80 mm, 32 su carta 58 mm.
 """
 from dataclasses import dataclass
@@ -15,6 +20,7 @@ from logger import log
 from stampante import SEGNA_GRANDE, SEGNA_NORMALE
 
 LARGHEZZA_DEFAULT = 42
+LIMITE_GIORNI = 10
 
 
 @dataclass
@@ -46,16 +52,18 @@ def criteri_disponibili(db: DB) -> dict:
     return {"giorno": "data" in reali, "serata": "serata" in reali}
 
 
-def fetch_riepilogo_serate(db: DB, per_giorno: bool = True) -> list[SerataRiepilogo]:
-    """Totali incasso e numero ordini per giorno o per serata."""
+def fetch_riepilogo_serate(db: DB, per_giorno: bool = True,
+                           limite: int = LIMITE_GIORNI) -> list[SerataRiepilogo]:
+    """Totali incasso e numero ordini dei giorni/serate piu' recenti."""
     chiave, sorgente = _chiave_data(db, per_giorno)
     pagato = db.col("ordini", "totalePagato")
+    limite = max(1, int(limite))
     try:
         righe = db.query(
             f"SELECT {chiave} AS giornata, "
             f"SUM(o.{pagato}) AS totale, COUNT(*) AS ordini "
             f"FROM ordini o WHERE {chiave} IS NOT NULL "
-            f"GROUP BY {chiave} ORDER BY giornata DESC"
+            f"GROUP BY {chiave} ORDER BY giornata DESC LIMIT {limite}"
         )
     except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
         log(f"Errore caricamento giornate ({sorgente}): {err}")
@@ -69,6 +77,26 @@ def fetch_riepilogo_serate(db: DB, per_giorno: bool = True) -> list[SerataRiepil
         )
         for r in righe
     ]
+
+
+def fetch_totale_periodo(db: DB, pattern: str = "",
+                         per_giorno: bool = True) -> float:
+    """Incasso del periodo richiesto, indipendente dal limite dell'elenco.
+
+    Serve alla stampa: se l'operatore filtra una data piu' vecchia dei giorni
+    mostrati a schermo, il totale deve comunque essere quello vero.
+    """
+    chiave, sorgente = _chiave_data(db, per_giorno)
+    pagato = db.col("ordini", "totalePagato")
+    like_pattern = f"{pattern}%" if pattern else "%"
+    try:
+        righe = db.query(
+            f"SELECT SUM(o.{pagato}) AS totale FROM ordini o "
+            f"WHERE {chiave} LIKE ?", (like_pattern,))
+        return float(righe[0]["totale"] or 0) if righe else 0.0
+    except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
+        log(f"Errore totale periodo ({sorgente}, {pattern}): {err}")
+        return 0.0
 
 
 def _righe_to_articoli(righe) -> list[ArticoloVenduto]:
