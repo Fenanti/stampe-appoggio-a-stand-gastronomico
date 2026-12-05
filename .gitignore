@@ -50,4 +50,5 @@ database.db
 
 # Temporanei di stampa
 stampa_totali.txt
-*.tmp
+*.tmp.continue/
+.continueagents/
