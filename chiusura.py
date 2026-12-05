@@ -1,27 +1,29 @@
-"""Riepilogo chiusura: totali incasso e distinta articoli per categoria.
+"""Riepilogo chiusura: totali incasso, coperti, pagamenti, omaggi e distinta.
 
 Due criteri di raggruppamento, selezionabili dall'interfaccia:
-- Giorno: la data reale dell'ordine (colonna data). Separa 30/11, 01/12, 02/12.
-- Serata: la sessione di cassa del gestionale (colonna serata), che puo'
-  accorpare piu' giorni se non e' stata eseguita la fine giornata.
-Distinta e riepilogo usano sempre lo stesso criterio, cosi' i numeri tornano.
+  - Giorno: la data reale dell'ordine (colonna data).
+  - Serata: la sessione di cassa del gestionale (colonna serata).
 
-L'elenco mostra solo i giorni piu' recenti (LIMITE_GIORNI): in sagra servono
-quelli, e una lista corta si disegna in un lampo. Il totale di un periodo
-qualsiasi si chiede invece al database, cosi' stampare una data storica non
-dipende da quanto e' lungo l'elenco a schermo.
+Prezzi: la distinta usa il prezzo REALE dell'ordine, letto dal dettaglio della
+riga, mai 'quantita' x prezzo di listino corrente'.
 
-Menu omaggio: gli ordini con il flag omaggio NON entrano nell'incasso, nella
-distinta articoli e nei coperti (come nei totali di GSG). Compaiono in una
-sezione a parte, solo come quantita', in fondo alla stampa.
+Coperti: importo da totale_coperto se il gestionale lo salva, altrimenti
+coperti x importo unitario configurato. Nella riconciliazione i coperti si
+SOMMANO alla distinta per arrivare all'incasso; lo scarto residuo e' quello
+vero (sconti/rettifiche).
 
-Coperti: l'importo si ottiene moltiplicando i coperti degli ordini non omaggio
-per l'importo unitario, che arriva dalla configurazione (vedi
-Config.importo_coperto). Entra nella distinta come riga dedicata.
+Pagamenti: totali per metodo letti da ordini.tipo_pagamento, ordinati come
+nella tabella tipo_pagamenti; gli ordini senza metodo ricadono sul default
+(id 1, Contanti). Gli omaggi sono esclusi: non sono incassati.
+
+Menu omaggio: esclusi da incasso, distinta e coperti. In stampa compaiono in
+una sezione a parte con il totale del SINGOLO articolo.
+
+Note personalizzate: fino a RIGHE_NOTE_MAX righe, centrate sulla larghezza di
+stampa, aggiunte in coda dopo il saluto.
 
 Layout di stampa a tre colonne fisse: 42 su carta 80 mm, 32 su carta 58 mm.
 """
-
 from dataclasses import dataclass, field
 
 from database import DB
@@ -30,17 +32,24 @@ from stampante import SEGNA_GRANDE, SEGNA_NORMALE
 
 LARGHEZZA_DEFAULT = 42
 LIMITE_GIORNI = 10
+RIGHE_NOTE_MAX = 5
 
-# Nomi plausibili delle colonne del gestionale nella tabella ordini
-# (confronto senza distinguere maiuscole). Il primo trovato vince.
-COLONNE_OMAGGIO = ("menu_omaggio", "omaggio", "menuomaggio")
-COLONNE_COPERTI = ("coperti",)
+COLONNE_OMAGGIO = ("menu_omaggio", "omaggio", "menuomaggio", "persona_menu_omaggio")
+COLONNE_COPERTI_NUM = ("coperti",)
+COLONNE_COPERTI_IMP = ("totale_coperto", "totalecoperto", "importo_coperto",
+                       "totale_coperti")
+COLONNE_PREZZO_RIGA = ("prezzo", "prezzounitario", "prezzo_unitario",
+                       "prezzovendita", "importo", "totale", "totale_riga", "valore")
+COLONNE_PAGAMENTO_ORDINE = ("tipo_pagamento", "pagamento", "metodo_pagamento")
+TABELLE_PAGAMENTI = ("tipo_pagamenti", "tipi_pagamento", "pagamenti",
+                     "metodi_pagamento")
+COLONNE_NOME_PAGAMENTO = ("tipo_pagamento", "descrizione", "nome")
 
+_NOME_CONTANTI = "Contanti"
 _GIA_SEGNALATI: set = set()
 
 
 def _segnala_una_volta(chiave: str, messaggio: str) -> None:
-    """Scrive nel log un avviso una sola volta per sessione (niente spam)."""
     if chiave not in _GIA_SEGNALATI:
         _GIA_SEGNALATI.add(chiave)
         log(messaggio)
@@ -64,25 +73,24 @@ class ArticoloVenduto:
 
 @dataclass
 class DatiPeriodo:
-    """Tutto cio' che serve per stampare un periodo, calcolato in un colpo."""
+    """Tutto cio' che serve per mostrare e stampare un periodo."""
     totale: float = 0.0
     articoli: list = field(default_factory=list)
     omaggi: list = field(default_factory=list)
     coperti: int = 0
     importo_coperti: float = 0.0
     ordini_omaggio: int = 0
+    pagamenti: list = field(default_factory=list)
 
 
 def _chiave_data(db: DB, per_giorno: bool):
-    """Espressione SQL del giorno, normalizzata a AAAA-MM-GG."""
     preferiti = ("data", "serata") if per_giorno else ("serata", "data")
     reali = db.colonne_reali("ordini")
     sorgente = next((n for n in preferiti if n in reali), None)
     return db.giorno_sql("ordini", alias="o", preferenza=preferiti), sorgente
 
 
-def _colonna_ordini(db: DB, candidati) -> str | None:
-    """Prima colonna di 'ordini' tra i candidati, gia' citata; None se assente."""
+def _colonna_ordini(db: DB, candidati):
     reali = db.colonne_reali("ordini")
     for nome in candidati:
         if nome in reali:
@@ -91,13 +99,6 @@ def _colonna_ordini(db: DB, candidati) -> str | None:
 
 
 def cond_omaggio(db: DB, alias: str = "o") -> str:
-    """Condizione SQL vera per gli ordini omaggio.
-
-    CAST(... AS INTEGER) rende uniforme il flag: SQLite lo salva come 0/1,
-    PostgreSQL come boolean, e il cast esplicito funziona su entrambi.
-    Se la colonna non esiste la condizione e' sempre falsa (nessuna
-    esclusione) e il log lo dice una volta sola.
-    """
     col = _colonna_ordini(db, COLONNE_OMAGGIO)
     if col is None:
         _segnala_una_volta(
@@ -110,18 +111,69 @@ def cond_omaggio(db: DB, alias: str = "o") -> str:
 
 
 def criteri_disponibili(db: DB) -> dict:
-    """Quali colonne data il gestionale mette a disposizione."""
     reali = db.colonne_reali("ordini")
     return {"giorno": "data" in reali, "serata": "serata" in reali}
 
 
+def _prezzo_unitario_riga(db: DB):
+    reali = db.colonne_reali("righe")
+    for nome in COLONNE_PREZZO_RIGA:
+        if nome in reali:
+            return f"r.{db.quot(reali[nome])}"
+    return None
+
+
+def _tabella_pagamenti(db: DB):
+    for tab in TABELLE_PAGAMENTI:
+        reali = db.colonne_reali(tab)
+        if not reali:
+            continue
+        nome_col = next((reali[c] for c in COLONNE_NOME_PAGAMENTO if c in reali), None)
+        if nome_col is None:
+            continue
+        ord_col = reali.get("priorita") or reali.get("id")
+        return tab, nome_col, ord_col
+    return None, None, None
+
+
+def _metodi_pagamento(db: DB) -> list:
+    tab, nome_col, ord_col = _tabella_pagamenti(db)
+    if tab is None:
+        return []
+    ordine = f" ORDER BY {db.quot(ord_col)}" if ord_col else ""
+    try:
+        return [str(r["n"]) for r in db.query(
+            f"SELECT {db.quot(nome_col)} AS n FROM {db.quot(tab)}{ordine}")]
+    except Exception as err:  # noqa: BLE001 - elenco cosmetico
+        log(f"Lettura metodi di pagamento non riuscita: {err}")
+        return []
+
+
+def _nome_pagamento_default(db: DB) -> str:
+    tab, nome_col, _ = _tabella_pagamenti(db)
+    if tab is None:
+        return _NOME_CONTANTI
+    reali = db.colonne_reali(tab)
+    id_col = reali.get("id")
+    pref_col = reali.get("predefinito")
+    try:
+        if id_col:
+            r = db.query(f"SELECT {db.quot(nome_col)} AS n FROM {db.quot(tab)} "
+                         f"WHERE {db.quot(id_col)} = 1")
+            if r and r[0]["n"]:
+                return str(r[0]["n"])
+        if pref_col:
+            r = db.query(f"SELECT {db.quot(nome_col)} AS n FROM {db.quot(tab)} "
+                         f"WHERE {db.quot(pref_col)} = TRUE LIMIT 1")
+            if r and r[0]["n"]:
+                return str(r[0]["n"])
+    except Exception as err:  # noqa: BLE001 - si ripiega sul nome noto
+        log(f"Lettura metodo di pagamento default non riuscita: {err}")
+    return _NOME_CONTANTI
+
+
 def fetch_riepilogo_serate(db: DB, per_giorno: bool = True,
                            limite: int = LIMITE_GIORNI) -> list[SerataRiepilogo]:
-    """Incasso e ordini dei giorni/serate piu' recenti.
-
-    L'incasso esclude gli omaggi; numero_ordini li comprende (come prima) e
-    ordini_omaggio dice quanti sono, cosi' la GUI puo' mostrarli a parte.
-    """
     chiave, sorgente = _chiave_data(db, per_giorno)
     pagato = db.col("ordini", "totalePagato")
     omaggio = cond_omaggio(db)
@@ -151,51 +203,97 @@ def fetch_riepilogo_serate(db: DB, per_giorno: bool = True,
 
 def fetch_totale_periodo(db: DB, pattern: str = "",
                          per_giorno: bool = True) -> float:
-    """Incasso (omaggi esclusi) del periodo richiesto.
-
-    Indipendente dal limite dell'elenco: se l'operatore filtra una data piu'
-    vecchia dei giorni mostrati a schermo, il totale deve comunque essere
-    quello vero.
-    """
     chiave, sorgente = _chiave_data(db, per_giorno)
     pagato = db.col("ordini", "totalePagato")
     omaggio = cond_omaggio(db)
     like_pattern = f"{pattern}%" if pattern else "%"
     try:
         righe = db.query(
-            f"SELECT SUM(o.{pagato}) AS totale FROM ordini o "
-            f"WHERE {chiave} LIKE ? AND NOT {omaggio}", (like_pattern,))
+            f"SELECT SUM(CASE WHEN {omaggio} THEN 0 ELSE COALESCE(o.{pagato}, 0) END) "
+            f"AS totale FROM ordini o WHERE {chiave} LIKE ?", (like_pattern,))
         return float(righe[0]["totale"] or 0) if righe else 0.0
     except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
         log(f"Errore totale periodo ({sorgente}, {pattern}): {err}")
         return 0.0
 
 
-def fetch_coperti_periodo(db: DB, pattern: str = "",
-                          per_giorno: bool = True) -> tuple[int, int]:
-    """(coperti negli ordini non omaggio, numero di ordini omaggio)."""
+def fetch_coperti_periodo(db: DB, pattern: str = "", per_giorno: bool = True):
+    """(coperti paganti, importo coperti letto dal DB o None, ordini omaggio)."""
     chiave, sorgente = _chiave_data(db, per_giorno)
     omaggio = cond_omaggio(db)
-    col_coperti = _colonna_ordini(db, COLONNE_COPERTI)
-    if col_coperti is None:
+    like_pattern = f"{pattern}%" if pattern else "%"
+
+    col_num = _colonna_ordini(db, COLONNE_COPERTI_NUM)
+    col_imp = _colonna_ordini(db, COLONNE_COPERTI_IMP)
+    if col_num is None:
         _segnala_una_volta("no_coperti",
                            f"ATTENZIONE: nessuna colonna coperti in 'ordini' "
-                           f"(cercate {COLONNE_COPERTI})")
-        coperti_expr = "0"
+                           f"(cercate {COLONNE_COPERTI_NUM})")
+        expr_num = "0"
     else:
-        coperti_expr = f"COALESCE(o.{col_coperti}, 0)"
-    like_pattern = f"{pattern}%" if pattern else "%"
+        expr_num = f"COALESCE(o.{col_num}, 0)"
+    expr_imp = f"COALESCE(o.{col_imp}, 0)" if col_imp else "NULL"
+
     try:
         righe = db.query(
-            f"SELECT SUM(CASE WHEN {omaggio} THEN 0 ELSE {coperti_expr} END) AS coperti, "
+            f"SELECT SUM(CASE WHEN {omaggio} THEN 0 ELSE {expr_num} END) AS coperti, "
+            f"SUM(CASE WHEN {omaggio} THEN 0 ELSE {expr_imp} END) AS importo, "
             f"SUM(CASE WHEN {omaggio} THEN 1 ELSE 0 END) AS omaggi "
             f"FROM ordini o WHERE {chiave} LIKE ?", (like_pattern,))
         if not righe:
-            return 0, 0
-        return int(righe[0]["coperti"] or 0), int(righe[0]["omaggi"] or 0)
+            return 0, None, 0
+        importo = righe[0]["importo"]
+        return (int(righe[0]["coperti"] or 0),
+                float(importo) if importo is not None else None,
+                int(righe[0]["omaggi"] or 0))
     except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
         log(f"Errore coperti periodo ({sorgente}, {pattern}): {err}")
-        return 0, 0
+        return 0, None, 0
+
+
+def fetch_pagamenti_periodo(db: DB, pattern: str = "",
+                            per_giorno: bool = True) -> list:
+    reali = db.colonne_reali("ordini")
+    col_pag = next((reali[c] for c in COLONNE_PAGAMENTO_ORDINE if c in reali), None)
+    if col_pag is None:
+        _segnala_una_volta(
+            "no_pagamenti",
+            "ATTENZIONE: nessuna colonna tipo_pagamento in 'ordini': "
+            "la sezione pagamenti viene saltata",
+        )
+        return []
+
+    chiave, sorgente = _chiave_data(db, per_giorno)
+    pagato = db.col("ordini", "totalePagato")
+    omaggio = cond_omaggio(db)
+    default = _nome_pagamento_default(db)
+    like_pattern = f"{pattern}%" if pattern else "%"
+
+    try:
+        righe = db.query(
+            f"SELECT COALESCE(NULLIF(TRIM(o.{db.quot(col_pag)}), ''), ?) AS metodo, "
+            f"SUM(COALESCE(o.{pagato}, 0)) AS totale "
+            f"FROM ordini o WHERE {chiave} LIKE ? AND NOT {omaggio} "
+            f"GROUP BY 1",
+            (default, like_pattern))
+    except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
+        log(f"Errore totali per pagamento ({sorgente}, {pattern}): {err}")
+        return []
+
+    metodi = _metodi_pagamento(db)
+    canonico = {m.casefold(): m for m in metodi}
+    indice = {m.casefold(): i for i, m in enumerate(metodi)}
+
+    accorpati: dict = {}
+    for r in righe:
+        grezzo = str(r["metodo"] or "").strip()
+        nome = canonico.get(grezzo.casefold(), grezzo or default)
+        accorpati[nome] = accorpati.get(nome, 0.0) + float(r["totale"] or 0)
+
+    return [(nome, round(tot, 2))
+            for nome, tot in sorted(
+                accorpati.items(),
+                key=lambda kv: (indice.get(kv[0].casefold(), len(metodi)), kv[0]))]
 
 
 def _righe_to_articoli(righe) -> list[ArticoloVenduto]:
@@ -211,19 +309,12 @@ def _righe_to_articoli(righe) -> list[ArticoloVenduto]:
 
 
 def _filtro_omaggio(db: DB, omaggi: bool) -> str:
-    """Condizione per la WHERE: solo omaggi oppure tutto tranne gli omaggi."""
     cond = cond_omaggio(db)
     return cond if omaggi else f"NOT {cond}"
 
 
 def _distinta_con_categorie(db: DB, chiave: str, like_pattern: str,
                             omaggi: bool = False):
-    """Distinta da righe_articoli: categoria e prezzo del dettaglio riga.
-
-    Il dettaglio viene ridotto a UN record per riga prima del JOIN: con piu'
-    articoli sulla stessa riga (ingredienti, varianti) il JOIN diretto
-    moltiplicherebbe quantita' e importi.
-    """
     r_id = db.col("righe", "id")
     r_ord = db.col("righe", "id_ordine")
     r_desc = db.col("righe", "descrizione")
@@ -235,22 +326,25 @@ def _distinta_con_categorie(db: DB, chiave: str, like_pattern: str,
     a_pcat = db.col("righe_articoli", "pos_tipologia")
     a_pos = db.col("righe_articoli", "posizione")
     a_prezzo = db.col("righe_articoli", "prezzo")
+
+    prezzo = _prezzo_unitario_riga(db) or f"d.{a_prezzo}"
     filtro = _filtro_omaggio(db, omaggi)
+
     return db.query(
         "WITH dettaglio AS ("
-        f" SELECT {a_riga} AS id_riga, {a_cat} AS desc_tipologia, "
-        f"  {a_pcat} AS pos_tipologia, {a_pos} AS posizione, "
-        f"  {a_prezzo} AS prezzo, "
-        f"  ROW_NUMBER() OVER (PARTITION BY {a_riga} "
-        f"   ORDER BY COALESCE({a_pos}, 999999), {a_id}) AS rn "
-        " FROM righe_articoli"
+        f"  SELECT {a_riga} AS id_riga, {a_cat} AS desc_tipologia, "
+        f"         {a_pcat} AS pos_tipologia, {a_pos} AS posizione, "
+        f"         {a_prezzo} AS prezzo, "
+        f"         ROW_NUMBER() OVER (PARTITION BY {a_riga} "
+        f"             ORDER BY COALESCE({a_pos}, 999999), {a_id}) AS rn "
+        "  FROM righe_articoli"
         ") "
         f"SELECT r.{r_desc} AS descrizione, "
         "COALESCE(NULLIF(TRIM(d.desc_tipologia), ''), 'Altro') AS categoria, "
         "MIN(COALESCE(d.pos_tipologia, 999999)) AS pos_cat, "
         "MIN(COALESCE(d.posizione, 999999)) AS pos_art, "
         f"SUM(r.{r_qta}) AS qta_tot, "
-        f"SUM(r.{r_qta} * COALESCE(d.prezzo, 0)) AS tot_euro "
+        f"SUM(r.{r_qta} * COALESCE({prezzo}, 0)) AS tot_euro "
         "FROM righe r "
         f"JOIN ordini o ON r.{r_ord} = o.{o_id} "
         f"LEFT JOIN dettaglio d ON d.id_riga = r.{r_id} AND d.rn = 1 "
@@ -261,31 +355,40 @@ def _distinta_con_categorie(db: DB, chiave: str, like_pattern: str,
     )
 
 
-def _distinta_base(db: DB, chiave: str, like_pattern: str,
-                   omaggi: bool = False):
-    """Ripiego sul listino articoli, pre-aggregato per descrizione."""
+def _distinta_base(db: DB, chiave: str, like_pattern: str, omaggi: bool = False):
     r_ord = db.col("righe", "id_ordine")
     r_desc = db.col("righe", "descrizione")
     r_qta = db.col("righe", "quantita")
     o_id = db.col("ordini", "id")
+
+    prezzo_riga = _prezzo_unitario_riga(db)
+    if prezzo_riga is None:
+        _segnala_una_volta(
+            "prezzi_listino",
+            "ATTENZIONE: nessuna colonna prezzo nelle righe ne' dettaglio righe: "
+            "la distinta usa i prezzi ATTUALI di listino, non quelli dell'ordine",
+        )
+
     listino = db.colonne_reali("articoli")
     a_desc = db.col("articoli", "descrizione")
-    prezzo = db.col("articoli", "prezzo") if "prezzo" in listino else "0"
-    cat_reale = next((nome for chiave_c, nome in listino.items()
-                      if chiave_c in ("desc_tipologia", "tipologia",
-                                      "desc_categoria", "categoria")), None)
+    prezzo_listino = db.col("articoli", "prezzo") if "prezzo" in listino else "0"
+    cat_reale = next((nome for kc, nome in listino.items()
+                      if kc in ("desc_tipologia", "tipologia",
+                                "desc_categoria", "categoria")), None)
     categoria = db.quot(cat_reale) if cat_reale else "'Altro'"
+    prezzo = prezzo_riga or f"l.{prezzo_listino}"
     filtro = _filtro_omaggio(db, omaggi)
+
     return db.query(
         "WITH listino AS ("
-        f" SELECT {a_desc} AS descrizione, MIN({prezzo}) AS prezzo, "
-        f"  MIN({categoria}) AS categoria "
-        f" FROM articoli GROUP BY {a_desc}"
+        f"  SELECT {a_desc} AS descrizione, MIN({prezzo_listino}) AS prezzo, "
+        f"         MIN({categoria}) AS categoria "
+        f"  FROM articoli GROUP BY {a_desc}"
         ") "
         f"SELECT r.{r_desc} AS descrizione, "
         "COALESCE(NULLIF(TRIM(l.categoria), ''), 'Altro') AS categoria, "
         f"SUM(r.{r_qta}) AS qta_tot, "
-        f"SUM(r.{r_qta} * COALESCE(l.prezzo, 0)) AS tot_euro "
+        f"SUM(r.{r_qta} * COALESCE({prezzo}, 0)) AS tot_euro "
         "FROM righe r "
         f"JOIN ordini o ON r.{r_ord} = o.{o_id} "
         f"LEFT JOIN listino l ON l.descrizione = r.{r_desc} "
@@ -296,20 +399,15 @@ def _distinta_base(db: DB, chiave: str, like_pattern: str,
     )
 
 
-def fetch_articoli_venduti(db: DB, pattern: str = "",
-                           per_giorno: bool = True,
+def fetch_articoli_venduti(db: DB, pattern: str = "", per_giorno: bool = True,
                            omaggi: bool = False) -> list[ArticoloVenduto]:
-    """Articoli del periodo, con lo stesso criterio del riepilogo.
-
-    omaggi=False (default): solo ordini paganti. omaggi=True: solo gli omaggi.
-    """
     like_pattern = f"{pattern}%" if pattern else "%"
     chiave, _ = _chiave_data(db, per_giorno)
     if db.colonne_reali("righe_articoli"):
         try:
             return _righe_to_articoli(
                 _distinta_con_categorie(db, chiave, like_pattern, omaggi))
-        except Exception as err:  # noqa: BLE001 - si prova il ripiego sul listino
+        except Exception as err:  # noqa: BLE001 - si prova il ripiego
             log(f"Distinta da righe_articoli non riuscita, uso il listino: {err}")
     try:
         return _righe_to_articoli(_distinta_base(db, chiave, like_pattern, omaggi))
@@ -320,20 +418,26 @@ def fetch_articoli_venduti(db: DB, pattern: str = "",
 
 def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
                        importo_coperto: float = 0.0) -> DatiPeriodo:
-    """Raccoglie in un solo punto tutto cio' che serve alla stampa."""
-    coperti, ordini_omaggio = fetch_coperti_periodo(db, pattern, per_giorno)
-    if coperti and not importo_coperto:
-        _segnala_una_volta(
-            "coperto_zero",
-            "ATTENZIONE: ci sono coperti ma l'importo unitario e' 0: "
-            "controlla 'Importo coperto' in sagra.ini o [opzioni] importo_coperto")
+    coperti, importo_da_db, ordini_omaggio = fetch_coperti_periodo(
+        db, pattern, per_giorno)
+    if importo_da_db is not None:
+        importo_coperti = round(importo_da_db, 2)
+    else:
+        importo_coperti = round(coperti * float(importo_coperto or 0), 2)
+        if coperti and not importo_coperto:
+            _segnala_una_volta(
+                "coperto_zero",
+                "ATTENZIONE: ci sono coperti ma l'importo unitario e' 0: "
+                "imposta 'Importo coperto' nella scheda Configurazione",
+            )
     return DatiPeriodo(
         totale=fetch_totale_periodo(db, pattern, per_giorno),
         articoli=fetch_articoli_venduti(db, pattern, per_giorno),
         omaggi=fetch_articoli_venduti(db, pattern, per_giorno, omaggi=True),
         coperti=coperti,
-        importo_coperti=round(coperti * float(importo_coperto or 0), 2),
+        importo_coperti=importo_coperti,
         ordini_omaggio=ordini_omaggio,
+        pagamenti=fetch_pagamenti_periodo(db, pattern, per_giorno),
     )
 
 
@@ -347,16 +451,15 @@ def costruisci_layout_stampa(
     importo_coperti: float = 0.0,
     omaggi: list[ArticoloVenduto] | None = None,
     ordini_omaggio: int = 0,
+    pagamenti: list | None = None,
+    note_personalizzate: str = "",
 ) -> str:
-    """Testo per termica, tre colonne fisse: DESCRIZIONE | QTA | TOTALE.
-
-    I parametri aggiunti hanno un default: le chiamate esistenti restano valide
-    e producono la stampa di prima.
-    """
+    """Testo per termica, tre colonne fisse: DESCRIZIONE | QTA | TOTALE."""
     larghezza = max(24, int(larghezza))
     imp_w = 9 if larghezza >= 40 else 8
     qta_w = 5 if larghezza >= 40 else 4
     desc_w = max(8, larghezza - imp_w - qta_w - 2)
+
     linea_piena = "=" * larghezza
     linea_trattini = "-" * larghezza
 
@@ -366,7 +469,6 @@ def costruisci_layout_stampa(
         return " " * (spazi // 2) + testo + " " * (spazi - spazi // 2)
 
     def grande(testo: str) -> str:
-        """Grassetto a doppia dimensione, centrato: due colonne per carattere."""
         testo = testo[:larghezza // 2]
         sinistra = max(0, (larghezza - len(testo) * 2) // 2)
         return f"{' ' * sinistra}{SEGNA_GRANDE}{testo}{SEGNA_NORMALE}"
@@ -402,17 +504,17 @@ def costruisci_layout_stampa(
         linea_trattini,
     ]
 
+    totale_distinta = 0.0
+    pezzi = 0
     if not articoli:
         out.append(centra("Nessun articolo"))
     else:
         categoria_corrente = None
         subtotale = 0.0
-        totale_distinta = 0.0
-        pezzi = 0
         for articolo in articoli:
             if articolo.categoria != categoria_corrente:
                 if categoria_corrente is not None:
-                    out.append(riga(" Subtotale", None, subtotale))
+                    out.append(riga("  Subtotale", None, subtotale))
                     out.append("")
                 categoria_corrente = articolo.categoria
                 subtotale = 0.0
@@ -423,22 +525,24 @@ def costruisci_layout_stampa(
             totale_distinta += articolo.totale
             pezzi += articolo.quantita_totale
         if categoria_corrente is not None:
-            out.append(riga(" Subtotale", None, subtotale))
+            out.append(riga("  Subtotale", None, subtotale))
             out.append("")
 
-        if coperti:
-            # I coperti sono un servizio, non pezzi: entrano nel valore della
-            # distinta ma non nel conteggio dei pezzi.
-            out.append(centra("[ COPERTI ]"))
-            out.append(riga("Coperti", coperti, importo_coperti))
-            out.append("")
-            totale_distinta += importo_coperti
+    out.append(linea_trattini)
+    out.append(riga("TOTALE DISTINTA", pezzi, totale_distinta))
+    if coperti:
+        unitario = (importo_coperti / coperti) if coperti else 0.0
+        out.append(riga(f"COPERTI {coperti} x {unitario:.2f}", None, importo_coperti))
+    residuo = totale - (totale_distinta + importo_coperti)
+    if abs(residuo) > 0.005:
+        out.append(riga("Sconti/rettifiche", None, residuo))
+    out.append(linea_piena)
+    out.append(riga("INCASSO", None, totale))
 
-        out.append(linea_trattini)
-        out.append(riga("TOTALE DISTINTA", pezzi, totale_distinta))
-        differenza = totale_distinta - totale
-        if abs(differenza) > 0.005:
-            out.append(riga("Sconti/rettifiche", None, differenza))
+    if pagamenti:
+        out += [linea_trattini, centra("PAGAMENTI"), linea_trattini]
+        for nome, importo in pagamenti:
+            out.append(riga(nome, None, importo))
 
     if omaggi:
         out += [
@@ -446,17 +550,17 @@ def costruisci_layout_stampa(
             centra(f"OMAGGI - {ordini_omaggio} ordini (non incassati)"),
             linea_trattini,
         ]
-        pezzi_omaggio = 0
         for articolo in omaggi:
             out.append(riga(articolo.descrizione,
-                            articolo.quantita_totale, None))
-            pezzi_omaggio += articolo.quantita_totale
-        out.append(riga("TOTALE OMAGGI", pezzi_omaggio, None))
+                            articolo.quantita_totale, articolo.totale))
 
-    out += [
-        linea_piena,
-        centra("Grazie e buona serata!"),
-        linea_piena,
-        "\n\n\n",
-    ]
+    out += [linea_piena, centra("Grazie e buona serata!")]
+
+    note = [r.strip() for r in str(note_personalizzate or "").splitlines()
+            if r.strip()][:RIGHE_NOTE_MAX]
+    if note:
+        out.append(linea_trattini)
+        out.extend(centra(r) for r in note)
+
+    out += [linea_piena, "\n\n\n"]
     return "\n".join(out)

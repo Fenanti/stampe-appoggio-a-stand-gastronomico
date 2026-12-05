@@ -1,17 +1,12 @@
 """
 Interfaccia grafica del Talloncini Daemon (CustomTkinter).
 
-Schede: Ristampa · Chiusura · Articoli · Configurazione.
+Schede: Ristampa · Chiusura · Articoli · Configurazione · Personalizzazione.
 Il riferimento temporale e' sempre il giorno reale dell'ordine.
 
-Gli ultimi ordini si aggiornano da soli mentre la cassa lavora e mostrano
-sempre da quale database stanno leggendo: un elenco vuoto non e' mai un
-silenzio inspiegabile.
-
-Fluidita': card costruite a lotti e ricolorate solo quando cambia la
-selezione; checkbox create all'apertura della scheda, a lotti; distinta
-disegnata con una label per categoria invece di una per riga; font
-condivisi; hover e barra di stato ridisegnano solo se il valore cambia.
+La scheda Personalizzazione permette di scrivere fino a 5 righe di testo libero
+(da LARGHEZZA_DEFAULT colonne) che vengono stampate in coda allo scontrino di
+chiusura, con anteprima live di come usciranno sulla termica.
 """
 import threading
 import time
@@ -21,11 +16,13 @@ from contextlib import suppress
 import customtkinter as ctk
 
 from chiusura import (
+    LARGHEZZA_DEFAULT,
+    RIGHE_NOTE_MAX,
+    DatiPeriodo,
     costruisci_layout_stampa,
     criteri_disponibili,
-    fetch_articoli_venduti,
+    fetch_dati_periodo,
     fetch_riepilogo_serate,
-    fetch_totale_periodo,
 )
 from configurazione import Config
 from database import DB
@@ -60,7 +57,7 @@ class App(ctk.CTk):
         self._fonts = {}
 
         self.riepilogo_serate = []
-        self.articoli_venduti = []
+        self.dati_periodo = DatiPeriodo()
         self.filter_giorno = ""
         self.filter_mese = time.strftime("%m")
         self.filter_anno = time.strftime("%Y")
@@ -106,15 +103,17 @@ class App(ctk.CTk):
 
     # ============================== util ==============================
     def _f(self, chiave, **kw):
-        """Font condivisi: crearne uno per widget costa piu' del disegno."""
         if chiave not in self._fonts:
             self._fonts[chiave] = ctk.CTkFont(**kw)
         return self._fonts[chiave]
 
     def _chip(self, parent, colore, larghezza=4, altezza=16):
-        """Tacca colorata: sostituisce le emoji, che molti font non hanno."""
         return ctk.CTkFrame(parent, fg_color=colore, corner_radius=2,
                             width=larghezza, height=altezza)
+
+    @property
+    def _importo_coperto_cfg(self) -> float:
+        return float(getattr(self.cfg, "importo_coperto", 0.0) or 0.0)
 
     def apri_wiki(self, *_):
         if self._wiki is not None and self._wiki.winfo_exists():
@@ -188,10 +187,12 @@ class App(ctk.CTk):
         self.tabs.add("Chiusura")
         self.tabs.add("Articoli")
         self.tabs.add("Configurazione")
+        self.tabs.add("Personalizzazione")
         self._tab_ristampa(self.tabs.tab("Ristampa"))
         self._tab_chiusura(self.tabs.tab("Chiusura"))
         self._tab_articoli(self.tabs.tab("Articoli"))
         self._tab_configurazione(self.tabs.tab("Configurazione"))
+        self._tab_personalizzazione(self.tabs.tab("Personalizzazione"))
         self.tabs.set("Ristampa")
 
     def _scheda_cambiata(self):
@@ -263,7 +264,6 @@ class App(ctk.CTk):
         self._carica_ordini_recenti()
 
     def _carica_ordini_recenti(self, *_):
-        """Legge gli ultimi ordini in un thread: la scheda non si blocca mai."""
         if self._ordini_in_corso:
             return
         self._ordini_in_corso = True
@@ -283,7 +283,7 @@ class App(ctk.CTk):
             righe = self.db.query(
                 f"SELECT {', '.join(campi)} FROM ordini o "
                 f"ORDER BY o.{ordine_id} DESC LIMIT {ORDINI_RECENTI}")
-        except Exception as err:  # noqa: BLE001 - l'errore va mostrato, non taciuto
+        except Exception as err:  # noqa: BLE001 - l'errore va mostrato
             errore = str(err).strip().splitlines()[0] if str(err).strip() else repr(err)
             log("Lettura ultimi ordini non riuscita:")
             log(traceback.format_exc())
@@ -594,24 +594,25 @@ class App(ctk.CTk):
         self._aggiorna_selezione_card()
         self.lbl_periodo.configure(text=f"Periodo: {pattern or 'Tutti'} · carico...")
         self._filtro_token += 1
-        threading.Thread(target=self._carica_articoli_thread,
+        threading.Thread(target=self._carica_dati_thread,
                          args=(pattern, self._filtro_token, self.per_giorno),
                          daemon=True).start()
 
-    def _carica_articoli_thread(self, pattern, token, per_giorno):
+    def _carica_dati_thread(self, pattern, token, per_giorno):
         try:
-            dati = fetch_articoli_venduti(self.db, pattern, per_giorno)
+            dati = fetch_dati_periodo(self.db, pattern, per_giorno,
+                                      self._importo_coperto_cfg)
         except Exception:  # noqa: BLE001 - la GUI non deve morire
             log(traceback.format_exc())
             return
-        self.after(0, self._applica_articoli, dati, token, pattern)
+        self.after(0, self._applica_dati, dati, token, pattern)
 
-    def _applica_articoli(self, dati, token, pattern=""):
+    def _applica_dati(self, dati, token, pattern=""):
         if token != self._filtro_token:
             return
-        self.articoli_venduti = dati
+        self.dati_periodo = dati
         self.lbl_periodo.configure(
-            text=f"Periodo: {pattern or 'Tutti'} · {len(dati)} articoli")
+            text=f"Periodo: {pattern or 'Tutti'} · {len(dati.articoli)} articoli")
         self._render_distinta()
 
     # ------------------------- card giornate -------------------------
@@ -639,7 +640,6 @@ class App(ctk.CTk):
         self._costruisci_card_lotto(self._card_gen)
 
     def _costruisci_card_lotto(self, gen):
-        """Un lotto per giro di event loop: la finestra resta reattiva."""
         if gen != self._card_gen:
             return
         self._card_job = None
@@ -687,7 +687,6 @@ class App(ctk.CTk):
 
         for w in (card, interno, testa, tacca, lbl_data, badge, lbl_ordini, lbl_totale):
             w.bind("<Button-1>", lambda e, d=data: self._seleziona_serata(d))
-            # il cursore e' cosmetico: se il widget non lo espone si prosegue
             with suppress(Exception):
                 w.configure(cursor="hand2")
 
@@ -735,7 +734,6 @@ class App(ctk.CTk):
             r["badge"].pack_forget()
 
     def _aggiorna_selezione_card(self):
-        """Ridisegna solo la card che si accende e quella che si spegne."""
         nuova = self._serata_attiva()
         if nuova == self._card_attiva:
             return
@@ -748,8 +746,11 @@ class App(ctk.CTk):
 
     # ------------------------- distinta -------------------------
     def _render_distinta(self):
-        firma = tuple((a.descrizione, a.quantita_totale, round(a.totale, 2), a.categoria)
-                      for a in self.articoli_venduti)
+        d = self.dati_periodo
+        firma = (tuple((a.descrizione, a.quantita_totale, round(a.totale, 2), a.categoria)
+                       for a in d.articoli),
+                 d.coperti, round(d.importo_coperti, 2), round(d.totale, 2),
+                 d.ordini_omaggio, tuple(d.pagamenti))
         if firma == self._firma_distinta:
             return
         self._firma_distinta = firma
@@ -765,12 +766,12 @@ class App(ctk.CTk):
                          wraplength=250, justify="left").pack(anchor="w", padx=6, pady=10)
 
     def _disegna_distinta(self):
-        """Una label per categoria, non una per riga: meno widget, stessa resa."""
         mono = self._f("mono12", family="Consolas", size=12)
         mono11 = self._f("mono11", family="Consolas", size=11)
         mono_tot = self._f("mono12b", family="Consolas", size=12, weight="bold")
+        d = self.dati_periodo
 
-        if not self.articoli_venduti:
+        if not d.articoli:
             ctk.CTkLabel(self.container_distinta,
                          text="Nessun articolo in questo periodo.",
                          text_color=PALETTE["muted"],
@@ -808,7 +809,7 @@ class App(ctk.CTk):
                              font=mono11, text_color=PALETTE["muted"],
                              anchor="w").pack(fill="x", padx=6, pady=(0, 4))
 
-        for a in self.articoli_venduti:
+        for a in d.articoli:
             if a.categoria != categoria:
                 _chiudi_categoria()
                 categoria = a.categoria
@@ -828,9 +829,47 @@ class App(ctk.CTk):
         ctk.CTkFrame(self.container_distinta, height=2,
                      fg_color=PALETTE["line"]).pack(fill="x", padx=6, pady=(8, 4))
         ctk.CTkLabel(self.container_distinta,
-                     text=f"{'TOTALE':<20}{pezzi:>4}{totale_distinta:>9.2f}",
+                     text=f"{'TOTALE DISTINTA':<20}{pezzi:>4}{totale_distinta:>9.2f}",
+                     font=mono, text_color=PALETTE["paper"],
+                     anchor="w").pack(fill="x", padx=6)
+        if d.coperti:
+            unitario = (d.importo_coperti / d.coperti) if d.coperti else 0.0
+            ctk.CTkLabel(
+                self.container_distinta,
+                text=f"{f'COPERTI {d.coperti} x {unitario:.2f}':<24}"
+                     f"{d.importo_coperti:>9.2f}",
+                font=mono, text_color=PALETTE["blue"],
+                anchor="w").pack(fill="x", padx=6)
+        residuo = d.totale - (totale_distinta + d.importo_coperti)
+        if abs(residuo) > 0.005:
+            ctk.CTkLabel(
+                self.container_distinta,
+                text=f"{'Sconti/rettifiche':<24}{residuo:>9.2f}",
+                font=mono, text_color=PALETTE["amber"],
+                anchor="w").pack(fill="x", padx=6)
+        ctk.CTkLabel(self.container_distinta,
+                     text=f"{'INCASSO':<20}{'':>4}{d.totale:>9.2f}",
                      font=mono_tot, text_color=PALETTE["green"],
-                     anchor="w").pack(fill="x", padx=6, pady=(0, 8))
+                     anchor="w").pack(fill="x", padx=6, pady=(4, 2))
+
+        if d.pagamenti:
+            ctk.CTkLabel(self.container_distinta, text="PAGAMENTI",
+                         font=self._f("h3", size=11, weight="bold"),
+                         text_color=PALETTE["blue"],
+                         anchor="w").pack(fill="x", padx=6, pady=(6, 2))
+            for nome, importo in d.pagamenti:
+                ctk.CTkLabel(
+                    self.container_distinta,
+                    text=f"{nome[:24]:<24}{importo:>9.2f}",
+                    font=mono11, text_color=PALETTE["paper"],
+                    anchor="w").pack(fill="x", padx=6)
+
+        if d.ordini_omaggio:
+            ctk.CTkLabel(
+                self.container_distinta,
+                text=f"Ordini omaggio esclusi: {d.ordini_omaggio}",
+                font=mono11, text_color=PALETTE["muted"],
+                anchor="w").pack(fill="x", padx=6, pady=(6, 8))
 
     def _stampa_chiusura(self):
         if not self.cfg.stampante:
@@ -846,19 +885,21 @@ class App(ctk.CTk):
         self.btn_stampa_chiusura.configure(state="disabled", text="Stampa...")
         threading.Thread(
             target=self._stampa_chiusura_thread,
-            args=(pattern, self.per_giorno, list(self.articoli_venduti)),
+            args=(pattern, self.per_giorno, self.dati_periodo),
             daemon=True).start()
 
-    def _stampa_chiusura_thread(self, pattern, per_giorno, articoli):
+    def _stampa_chiusura_thread(self, pattern, per_giorno, dati):
         try:
-            # il totale viene dal database, non dalle card a schermo: l'elenco
-            # mostra solo i giorni recenti, ma si puo' stampare qualunque data
-            totale = fetch_totale_periodo(self.db, pattern, per_giorno)
             titolo = "TOTALI GIORNO" if per_giorno else "TOTALI SERATA"
-            layout = costruisci_layout_stampa(pattern, totale, articoli, titolo=titolo)
+            layout = costruisci_layout_stampa(
+                pattern, dati.totale, dati.articoli, titolo=titolo,
+                coperti=dati.coperti, importo_coperti=dati.importo_coperti,
+                omaggi=dati.omaggi, ordini_omaggio=dati.ordini_omaggio,
+                pagamenti=dati.pagamenti,
+                note_personalizzate=self.cfg.note_stampa)
             stampa_testo(self.cfg.modalita_stampa, self.cfg.stampante, layout)
             self.after(0, lambda: self.lbl_stato_chiusura.configure(
-                text=f"Stampa inviata · incasso EUR {totale:.2f}",
+                text=f"Stampa inviata · incasso EUR {dati.totale:.2f}",
                 text_color=PALETTE["green"]))
         except Exception:  # noqa: BLE001 - la GUI non deve morire
             log(traceback.format_exc())
@@ -917,7 +958,6 @@ class App(ctk.CTk):
         self._aggiorna_conteggio()
 
     def _carica_articoli(self):
-        """Carica solo i dati: i widget nascono quando la scheda viene aperta."""
         self.articoli = []
         self.checks = {}
         self._sospendi_conteggio = True
@@ -1074,6 +1114,20 @@ class App(ctk.CTk):
                      font=self._f("hint", size=10), text_color=PALETTE["muted"],
                      wraplength=600, justify="left").pack(anchor="w", padx=(26, 0))
 
+        riga_coperto = ctk.CTkFrame(tab, fg_color="transparent")
+        riga_coperto.pack(fill="x", pady=6)
+        ctk.CTkLabel(riga_coperto, text="Importo coperto (EUR):",
+                     font=self._f("sottotitolo", size=11)).pack(side="left", padx=(0, 6))
+        self.entry_importo_coperto = ctk.CTkEntry(riga_coperto, width=80, height=30,
+                                                  font=self._f("chip", size=11))
+        self.entry_importo_coperto.insert(0, f"{self._importo_coperto_cfg:.2f}")
+        self.entry_importo_coperto.pack(side="left", padx=(0, 6))
+        ctk.CTkLabel(riga_coperto,
+                     text="Serve solo se il gestionale non salva l'importo coperti "
+                          "nell'ordine; altrimenti vince il valore del database.",
+                     font=self._f("hint", size=10), text_color=PALETTE["muted"],
+                     wraplength=420, justify="left").pack(side="left", padx=8)
+
         ctk.CTkButton(tab, text="Stampa talloncino di TEST", height=34,
                       fg_color=PALETTE["blue"], hover_color="#7ad4ff",
                       text_color=PALETTE["ink"],
@@ -1082,6 +1136,19 @@ class App(ctk.CTk):
         ctk.CTkButton(tab, text="Salva configurazione", height=32,
                       font=self._f("btn12", size=12),
                       command=self.salva_cfg).pack(anchor="w", pady=2)
+
+    def _salva_importo_coperto(self):
+        try:
+            valore = float(self.entry_importo_coperto.get().strip().replace(",", "."))
+        except ValueError:
+            self.entry_importo_coperto.delete(0, "end")
+            self.entry_importo_coperto.insert(0, f"{self._importo_coperto_cfg:.2f}")
+            return False
+        if hasattr(self.cfg, "set_importo_coperto"):
+            self.cfg.set_importo_coperto(valore)
+            self.cfg.save()
+        log(f"Importo coperto salvato: EUR {valore:.2f}")
+        return True
 
     def _aggiorna_stampanti(self):
         valori = elenco_stampanti() or ["-"]
@@ -1135,6 +1202,112 @@ class App(ctk.CTk):
             log("Errore durante la stampa di test:")
             log(traceback.format_exc())
 
+    # --------------------------- PERSONALIZZAZIONE ---------------------------
+    def _tab_personalizzazione(self, tab):
+        ctk.CTkLabel(tab, text="Personalizzazione stampe",
+                     font=self._f("h1", size=16, weight="bold")).pack(anchor="w",
+                                                                      pady=(6, 2))
+        ctk.CTkLabel(
+            tab,
+            text=f"Testo libero in coda allo scontrino di chiusura: al massimo "
+                 f"{RIGHE_NOTE_MAX} righe da {LARGHEZZA_DEFAULT} colonne, "
+                 "centrate automaticamente. Compare dopo la riga di saluto.",
+            font=self._f("sottotitolo", size=11), text_color=PALETTE["muted"],
+            wraplength=640, justify="left").pack(anchor="w", pady=(0, 6))
+
+        self.txt_note = ctk.CTkTextbox(
+            tab, height=120, wrap="none",
+            font=self._f("mono12", family="Consolas", size=12))
+        self.txt_note.pack(fill="x", pady=(0, 4))
+        nota = self.cfg.note_stampa
+        if nota:
+            self.txt_note.insert("1.0", nota)
+        self.txt_note.bind("<KeyRelease>", lambda e: self._limita_note())
+
+        riga_stato = ctk.CTkFrame(tab, fg_color="transparent")
+        riga_stato.pack(fill="x", pady=(0, 6))
+        self.lbl_note_contatore = ctk.CTkLabel(
+            riga_stato, text="", font=self._f("hint", size=10),
+            text_color=PALETTE["muted"])
+        self.lbl_note_contatore.pack(side="left")
+        ctk.CTkButton(riga_stato, text="Salva testo", width=110, height=30,
+                      fg_color=PALETTE["amber"], hover_color=PALETTE["amber_hi"],
+                      text_color=PALETTE["ink"], font=self._f("chip", size=11),
+                      command=self._salva_note).pack(side="right")
+
+        ctk.CTkLabel(tab, text="Anteprima come verra' stampata:",
+                     font=self._f("h3", size=11, weight="bold"),
+                     text_color=PALETTE["amber"]).pack(anchor="w", pady=(2, 2))
+        self.frame_anteprima_note = ctk.CTkFrame(tab, fg_color=PALETTE["bg"],
+                                                 corner_radius=6)
+        self.frame_anteprima_note.pack(fill="both", expand=True, pady=(0, 6))
+
+        self._limita_note()
+        self._aggiorna_anteprima_note()
+
+    def _limita_note(self, _evento=None):
+        """Vincolo duro: RIGHE_NOTE_MAX righe da LARGHEZZA_DEFAULT colonne."""
+        testo = self.txt_note.get("1.0", "end-1c")
+        righe = testo.split("\n")
+        cambiata = False
+        if len(righe) > RIGHE_NOTE_MAX:
+            righe = righe[:RIGHE_NOTE_MAX]
+            cambiata = True
+        nuove = []
+        for r in righe:
+            if len(r) > LARGHEZZA_DEFAULT:
+                nuove.append(r[:LARGHEZZA_DEFAULT])
+                cambiata = True
+            else:
+                nuove.append(r)
+        if cambiata:
+            posizione = self.txt_note.index("insert")
+            self.txt_note.delete("1.0", "end")
+            self.txt_note.insert("1.0", "\n".join(nuove))
+            with suppress(Exception):
+                self.txt_note.mark_set("insert", posizione)
+            righe = nuove
+        self._aggiorna_contatore_note(righe)
+        self._aggiorna_anteprima_note()
+
+    def _aggiorna_contatore_note(self, righe):
+        occupate = [r for r in righe if r.strip()]
+        self.lbl_note_contatore.configure(
+            text=f"{len(occupate)}/{RIGHE_NOTE_MAX} righe · "
+                 f"{LARGHEZZA_DEFAULT} colonne per riga",
+            text_color=PALETTE["green"] if occupate else PALETTE["muted"])
+
+    def _aggiorna_anteprima_note(self):
+        for w in self.frame_anteprima_note.winfo_children():
+            w.destroy()
+        testo = self.txt_note.get("1.0", "end-1c")
+        righe = [r for r in testo.split("\n") if r.strip()][:RIGHE_NOTE_MAX]
+        if not righe:
+            ctk.CTkLabel(
+                self.frame_anteprima_note,
+                text="(nessun testo: lo scontrino chiudera' con la sola riga di saluto)",
+                font=self._f("hint", size=10), text_color=PALETTE["muted"],
+                wraplength=600, justify="left").pack(padx=10, pady=10)
+            return
+        mono = self._f("mono12", family="Consolas", size=12)
+        ctk.CTkLabel(self.frame_anteprima_note, text="=" * LARGHEZZA_DEFAULT,
+                     font=mono, text_color=PALETTE["muted"],
+                     anchor="w").pack(fill="x", padx=10, pady=(8, 0))
+        for r in righe:
+            ctk.CTkLabel(self.frame_anteprima_note, text=r.center(LARGHEZZA_DEFAULT),
+                         font=mono, text_color=PALETTE["paper"],
+                         anchor="w", justify="left").pack(fill="x", padx=10)
+        ctk.CTkLabel(self.frame_anteprima_note, text="=" * LARGHEZZA_DEFAULT,
+                     font=mono, text_color=PALETTE["muted"],
+                     anchor="w").pack(fill="x", padx=10, pady=(0, 8))
+
+    def _salva_note(self):
+        self._limita_note()
+        testo = self.txt_note.get("1.0", "end-1c")
+        self.cfg.set_note_stampa(testo)
+        self.cfg.save()
+        log(f"Note di fine scontrino salvate ({len(testo.splitlines())} righe).")
+
     # ============================== FOOTER ==============================
     def _build_footer(self):
         foot = ctk.CTkFrame(self, fg_color=PALETTE["surface"], corner_radius=10)
@@ -1148,6 +1321,7 @@ class App(ctk.CTk):
                      text_color=PALETTE["green"]).pack(side="right", padx=(4, 12))
 
     def salva_cfg(self):
+        self._salva_importo_coperto()
         self.cfg.set_stampante(self.combo.get())
         self.cfg.set_ignora_cassa_veloce(self.var_cassa_veloce.get())
         self.cfg.set_talloncini_attivi(self.var_talloncini.get())
@@ -1160,7 +1334,8 @@ class App(ctk.CTk):
         self._aggiorna_pillole()
         log(f"Config salvata: {self.cfg.stampante} / "
             f"appoggio={self.cfg.reparto_appoggio} / "
-            f"{len(self.cfg.articoli_ids)} articoli")
+            f"{len(self.cfg.articoli_ids)} articoli / "
+            f"coperto={self._importo_coperto_cfg:.2f}")
 
     def aggiorna_stato(self):
         testo = (f"Ultimo ordine letto: {self.stats['ultimo_ordine']}   ·   "
