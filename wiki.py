@@ -1,11 +1,10 @@
 """Manuale d'uso del Talloncini Daemon: guida operativa per chi usa l'eseguibile.
 
 Finestra fissa 800x600, indice laterale, ricerca full-text, anteprima del
-talloncino e blocchi copiabili. Aggiornato alle funzionalita' di stampa
-correnti: cinque schede (Ristampa, Chiusura, Articoli, Configurazione,
-Personalizzazione), criterio Giorno/Serata, riconciliazione distinta + coperti
-= incasso, ripartizione per metodo di pagamento, omaggi esclusi dai totali e
-note personalizzate in coda allo scontrino di chiusura.
+talloncino e blocchi copiabili. Aggiornato alle sei schede correnti:
+Ristampa, Chiusura, Articoli, Configurazione, Personalizzazione e
+Manutenzione. Le operazioni di pulizia (sospesi e movimenti) stanno solo in
+Manutenzione: la scheda Configurazione non le contiene piu'.
 """
 from contextlib import suppress
 
@@ -30,7 +29,7 @@ SEZIONI = [
                 "non una riga cumulativa da contare al volo mentre si spillano le "
                 "birre."
             )),
-            ("h", "Le cinque schede del programma"),
+            ("h", "Le sei schede del programma"),
             ("kv", [
                 ("Ristampa", (
                     "Fa uscire di nuovo i talloncini di un ordine gia' emesso, "
@@ -54,6 +53,11 @@ SEZIONI = [
                     "Testo libero fino a cinque righe che viene stampato in coda allo "
                     "scontrino di chiusura."
                 )),
+                ("Manutenzione", (
+                    "Operazioni straordinarie e non reversibili: svuota gli ordini "
+                    "sospesi e pulisce tutti i movimenti del database, con backup "
+                    "automatico su SQLite."
+                )),
             ]),
             ("h", "Come funziona, in pratica"),
             ("steps", [
@@ -68,8 +72,8 @@ SEZIONI = [
             ]),
             ("ok", (
                 "Il programma legge soltanto il database della cassa e non lo modifica "
-                "mai. Scontrini, copie ai reparti e contabilita' restano compito del "
-                "gestionale: i talloncini sono un aiuto in piu' per il banco."
+                "mai durante il servizio. Le uniche scritture sul database sono quelle "
+                "della scheda Manutenzione, che richiedono una conferma esplicita."
             )),
             ("warn", (
                 "Il programma deve restare aperto durante il servizio. Se viene "
@@ -193,36 +197,32 @@ SEZIONI = [
                 "              TOTALI GIORNO\n"
                 "==========================================\n"
                 "               PERIODO\n"
-                "             2026-12-05\n"
+                "             2026-10-30\n"
                 "\n"
                 "               INCASSO\n"
-                "             EUR 11.50\n"
+                "            EUR 3342.50\n"
                 "==========================================\n"
                 "          ARTICOLI VENDUTI (EUR)\n"
                 "------------------------------------------\n"
                 "DESCRIZIONE                  QTA    TOTALE\n"
                 "------------------------------------------\n"
                 "                [ BIRRE ]\n"
-                "Birra Media                    1     4.00\n"
-                "  Subtotale                          4.00\n"
-                "\n"
-                "               [ BEVANDE ]\n"
-                "Lattina Bibita                 1     2.00\n"
-                "  Subtotale                          2.00\n"
+                "Birra Media                   62    248.00\n"
+                "  Subtotale                         248.00\n"
                 "------------------------------------------\n"
-                "TOTALE DISTINTA                3     7.50\n"
-                "COPERTI 2 x 2.00                     4.00\n"
+                "TOTALE DISTINTA               602   3160.50\n"
+                "COPERTI 181 x 1.00                  181.00\n"
                 "==========================================\n"
-                "INCASSO                             11.50\n"
+                "INCASSO                            3342.50\n"
                 "------------------------------------------\n"
                 "               PAGAMENTI\n"
                 "------------------------------------------\n"
-                "Contanti                             7.50\n"
-                "Bancomat                             4.00\n"
+                "BANCOMAT                           1886.00\n"
+                "CONTANTI                           1456.50\n"
                 "------------------------------------------\n"
-                "   OMAGGI - 1 ordini (non incassati)\n"
+                "   OMAGGI - 2 ordini (non incassati)\n"
                 "------------------------------------------\n"
-                "Birra Media                    1     4.00\n"
+                "Gnocchi all'Anatra               1      8.00\n"
                 "==========================================\n"
                 "        Grazie e buona serata!\n"
                 "------------------------------------------\n"
@@ -246,8 +246,10 @@ SEZIONI = [
                     "Sconti/rettifiche con la differenza vera."
                 )),
                 ("PAGAMENTI", (
-                    "Quanto e' entrato per ciascun metodo: Contanti, Bancomat e "
-                    "qualsiasi altro metodo presente nel gestionale."
+                    "Quanto e' entrato per ciascun metodo, letto dalla tabella dei "
+                    "metodi di pagamento. Gli ordini senza metodo compilato escono in "
+                    "una riga propria '(senza metodo)', cosi' i Contanti coincidono "
+                    "con quelli del gestionale."
                 )),
                 ("OMAGGI", (
                     "Gli ordini omaggio non sono incassati: restano fuori da incasso, "
@@ -259,6 +261,11 @@ SEZIONI = [
                     "la riga di saluto."
                 )),
             ]),
+            ("ok", (
+                "Incasso e pagamenti sono calcolati al netto del resto: se la cassa "
+                "registra in 'totalePagato' la banconota consegnata, il programma "
+                "sottrae il resto esattamente come fa il gestionale nei suoi totali."
+            )),
             ("ok", (
                 "Nello scontrino non compare il simbolo euro: su molte termiche "
                 "economiche non e' codificabile e uscirebbe un punto interrogativo. "
@@ -403,11 +410,11 @@ SEZIONI = [
     },
     {
         "titolo": "Chiusura: come tornano i numeri",
-        "breve": "Distinta, coperti, pagamenti e omaggi senza sorprese",
+        "breve": "Distinta, coperti, resto, pagamenti e omaggi senza sorprese",
         "blocchi": [
             ("h", "La riconciliazione in una riga"),
             ("code", (
-                "TOTALE DISTINTA  +  COPERTI  =  INCASSO\n"
+                "TOTALE DISTINTA  +  COPERTI  +  CAUZIONI  =  INCASSO\n"
                 "(lo scarto che resta, se c'e', e' Sconti/rettifiche)"
             )),
             ("kv", [
@@ -424,22 +431,27 @@ SEZIONI = [
                     "l'Importo coperto impostato in Configurazione. I coperti si "
                     "sommano alla distinta, non si sottraggono."
                 )),
-                ("Sconti/rettifiche", (
-                    "Compare solo se, dopo aver sommato i coperti, resta una "
-                    "differenza vera fra distinta e incasso: sconti, rettifiche o "
-                    "arrotondamenti del gestionale."
+                ("Resto", (
+                    "In questo gestionale 'totalePagato' contiene la banconota "
+                    "consegnata: il programma sottrae la colonna 'resto', cosi' "
+                    "l'INCASSO e i PAGAMENTI coincidono con i totali del gestionale "
+                    "al centesimo."
                 )),
-                ("PAGAMENTI", (
-                    "L'incasso ripartito per metodo, letto dalla tabella dei metodi "
-                    "di pagamento. Un ordine senza metodo indicato viene contato "
-                    "come Contanti, che e' il metodo predefinito del gestionale."
+                ("(senza metodo)", (
+                    "Gli ordini battuti senza metodo di pagamento compilato non "
+                    "vengono travasati nei Contanti: restano in una riga propria, "
+                    "cosi' la differenza salta all'occhio invece di nascondersi."
+                )),
+                ("Sconti/rettifiche", (
+                    "Compare solo se, dopo coperti e cauzioni, resta una differenza "
+                    "vera fra distinta e incasso: sconti, arrotondamenti o rettifiche "
+                    "del gestionale."
                 )),
                 ("OMAGGI", (
                     "Gli ordini segnati come omaggio non entrano nell'incasso, nella "
                     "distinta e nei coperti, esattamente come nei totali del "
                     "gestionale. Compaiono in una sezione a parte, con il totale del "
-                    "singolo articolo, perche' il banco sappia cosa e' uscito senza "
-                    "essere pagato."
+                    "singolo articolo."
                 )),
             ]),
             ("warn", (
@@ -551,6 +563,10 @@ SEZIONI = [
                     "identico."
                 ),
             ]),
+            ("p", (
+                "Le operazioni di pulizia del database non stanno piu' qui: le trovi "
+                "nella scheda Manutenzione, insieme al loro backup automatico."
+            )),
             ("warn", (
                 "Una stampante da ufficio o un convertitore PDF non possono produrre "
                 "talloncini tagliati. In modalita' raw, anzi, non stampano nulla: "
@@ -600,6 +616,75 @@ SEZIONI = [
                     "Riaccendi Produci il file di log e riprova l'operazione."
                 )),
             ]),
+        ],
+    },
+    {
+        "titolo": "Manutenzione database",
+        "breve": "Sospesi e pulizia completa, con doppia conferma e backup",
+        "blocchi": [
+            ("p", (
+                "L'ultima scheda raccoglie le operazioni straordinarie, quelle che "
+                "modificano il database della cassa. Ogni pulsante chiede una "
+                "conferma esplicita e scrive nel diario cosa ha fatto: niente parte "
+                "per sbaglio."
+            )),
+            ("h", "Svuota ordini sospesi"),
+            ("kv", [
+                ("Cosa fa", (
+                    "Elimina gli ordini lasciati in sospeso dalla cassa e riporta il "
+                    "loro progressivo a zero. Non tocca gli ordini gia' battuti."
+                )),
+                ("Cosa vedi", (
+                    "Accanto al pulsante c'e' il conteggio live dei sospesi presenti: "
+                    "si aggiorna ogni volta che apri la scheda."
+                )),
+                ("Quando serve", (
+                    "A inizio stagione, o quando restano impigliati ordini di prova "
+                    "che la cassa non chiudera' mai."
+                )),
+            ]),
+            ("h", "Pulisci database"),
+            ("p", (
+                "Cancella TUTTI i movimenti: ordini, righe, articoli venduti, sospesi "
+                "e totali per serata, azzerando i progressivi. Restano intatti "
+                "articoli, tipologie, metodi di pagamento e configurazione del "
+                "gestionale, quindi alla riapertura la cassa ritrova il suo listino."
+            )),
+            ("steps", [
+                (
+                    "Primo avviso: elenca cosa viene cancellato e cosa resta. Se non "
+                    "confermi, non succede nulla."
+                ),
+                (
+                    "Su SQLite il programma crea prima un backup automatico coerente "
+                    "in C:\\sagra, con nome backup_movimenti_<data>_<ora>.db, e te ne "
+                    "mostra il percorso nel secondo avviso."
+                ),
+                (
+                    "Su PostgreSQL non esiste backup automatico: il secondo avviso ti "
+                    "chiede di avere un dump tuo prima di procedere."
+                ),
+                (
+                    "Secondo avviso: conferma finale. Solo dopo parte la pulizia, con "
+                    "i pulsanti disattivati finche' non finisce."
+                ),
+                (
+                    "Alla fine il messaggio dice quante righe ha tolto per tabella e "
+                    "il demone riparte da zero senza ristampare nulla."
+                ),
+            ]),
+            ("h", "La casella delle anagrafiche"),
+            ("warn", (
+                "Spuntando 'Cancella anche le anagrafiche' vengono svuotate pure "
+                "articoli, tipologie e metodi di pagamento: la cassa resta senza "
+                "listino e senza metodi finche' non li reimporti dal gestionale. "
+                "Usala solo su un database di prova, mai durante il servizio."
+            )),
+            ("ok", (
+                "Il backup automatico usa la copia online di SQLite: e' coerente "
+                "anche se la cassa sta scrivendo in quel momento, a differenza di un "
+                "semplice copia-e-incolla del file."
+            )),
         ],
     },
     {
@@ -680,12 +765,12 @@ SEZIONI = [
     },
     {
         "titolo": "I file di servizio",
-        "breve": "Dove il programma tiene configurazione e diario",
+        "breve": "Dove il programma tiene configurazione, diario e backup",
         "blocchi": [
             ("p", (
-                "Il programma tiene due file nella cartella C:\\sagra, la stessa del "
-                "gestionale. Non serve aprirli per lavorare, ma e' utile sapere che "
-                "esistono."
+                "Il programma tiene i suoi file nella cartella C:\\sagra, la stessa "
+                "del gestionale. Non serve aprirli per lavorare, ma e' utile sapere "
+                "che esistono."
             )),
             ("kv", [
                 ("talloncini_daemon.ini", (
@@ -696,6 +781,11 @@ SEZIONI = [
                 ("talloncini_daemon.log", (
                     "Il diario di servizio, con l'ora di ogni operazione. E' il file "
                     "da guardare quando qualcosa non va."
+                )),
+                ("backup_movimenti_<data>_<ora>.db", (
+                    "La copia automatica del database creata da Pulisci database su "
+                    "SQLite, prima di cancellare i movimenti. Conservala finche' non "
+                    "hai chiuso la stagione."
                 )),
             ]),
             ("code", (
@@ -725,12 +815,18 @@ SEZIONI = [
         "blocchi": [
             ("h", "Il totale non corrisponde a quello del gestionale"),
             ("p", (
-                "Quasi sempre e' una delle tre voci che il programma tratta come il "
-                "gestionale: gli ordini omaggio sono esclusi dall'incasso, i coperti "
-                "sono sommati a parte, e gli importi articoli sono quelli reali delle "
-                "singole vendite. Controlla nella scheda Chiusura le righe COPERTI, "
-                "Sconti/rettifiche e la sezione OMAGGI: la somma deve chiudere "
-                "sull'INCASSO."
+                "Controlla la riconciliazione nello scontrino: distinta piu' coperti "
+                "piu' cauzioni deve dare l'INCASSO. Se compare una riga "
+                "Sconti/rettifiche, e' li' che sta la differenza. Le cause piu' "
+                "frequenti sono il resto non sottratto (impianti vecchi), ordini "
+                "senza metodo di pagamento compilato, o coperti con importo unitario "
+                "non configurato."
+            )),
+            ("h", "I Contanti sono piu' alti di quelli del gestionale"),
+            ("p", (
+                "Quasi sempre sono ordini battuti senza metodo di pagamento: il "
+                "programma li mostra nella riga '(senza metodo)' invece di "
+                "contarli come contanti. Verifica in cassa quei numeri di scontrino."
             )),
             ("h", "I coperti escono a zero"),
             ("p", (
@@ -739,11 +835,13 @@ SEZIONI = [
                 "segnalalo: il programma preferisce quel valore e ignora l'unita' "
                 "configurata."
             )),
-            ("h", "La sezione PAGAMENTI non compare"),
+            ("h", "Ho pulito il database e ora non vedo piu' nulla"),
             ("p", (
-                "Il database non ha la colonna del metodo di pagamento sugli ordini: "
-                "il programma lo scrive una volta nel diario e salta la sezione, "
-                "senza bloccarsi."
+                "E' l'effetto voluto: i movimenti sono cancellati. Il listino "
+                "articoli e i metodi di pagamento ci sono ancora, a meno che tu non "
+                "abbia spuntato la casella delle anagrafiche. Per recuperare i dati "
+                "di prima, ripristina il file backup_movimenti_*.db creato in "
+                "C:\\sagra."
             )),
             ("h", "Il TEST non stampa nulla"),
             ("p", (
@@ -793,7 +891,7 @@ SEZIONI = [
     },
     {
         "titolo": "Procedure di servizio",
-        "breve": "Apertura, durante la serata, chiusura",
+        "breve": "Apertura, durante la serata, chiusura, inizio stagione",
         "blocchi": [
             ("h", "Apertura"),
             ("steps", [
@@ -837,6 +935,26 @@ SEZIONI = [
                     "riposiziona da solo e non ristampa lo storico."
                 ),
             ]),
+            ("h", "Inizio stagione o cambio manifestazione"),
+            ("steps", [
+                (
+                    "Stampa e archivia l'ultima chiusura: dopo la pulizia quei numeri "
+                    "non saranno piu' leggibili dal programma."
+                ),
+                (
+                    "Copia al sicuro il file backup_movimenti_*.db piu' recente, se "
+                    "vuoi conservarlo anche fuori dalla cartella della sagra."
+                ),
+                (
+                    "Scheda Manutenzione: Svuota ordini sospesi, per partire senza "
+                    "code appese."
+                ),
+                (
+                    "Scheda Manutenzione: Pulisci database, confermando i due avvisi. "
+                    "Il listino articoli resta, i movimenti ripartono da zero."
+                ),
+                "Riavvia il programma: il demone si posiziona sul database vuoto.",
+            ]),
         ],
     },
     {
@@ -861,10 +979,20 @@ SEZIONI = [
                     "Si', nella scheda Personalizzazione: cinque righe al massimo, "
                     "centrate automaticamente."
                 )),
-                ("Il totale articoli non suma con l'incasso?", (
-                    "Manca il coperto: verifica la riga COPERTI e l'Importo coperto in "
-                    "Configurazione. Lo scarto residuo, se resta, e' indicato come "
-                    "Sconti/rettifiche."
+                ("Dove sono finite le pulizie del database?", (
+                    "Nella scheda Manutenzione, l'ultima a destra. In Configurazione "
+                    "restano solo stampante, modalita', interruttori e importo "
+                    "coperto."
+                )),
+                ("Pulisci database cancella anche gli articoli?", (
+                    "No, a meno che tu non spunti esplicitamente la casella delle "
+                    "anagrafiche. Di default restano articoli, tipologie, metodi di "
+                    "pagamento e configurazione."
+                )),
+                ("Se pulisco per sbaglio, recupero i dati?", (
+                    "Su SQLite si': ripristina il file backup_movimenti_*.db creato "
+                    "in C:\\sagra prima della pulizia. Su PostgreSQL serve un dump "
+                    "tuo, il programma non puo' crearlo."
                 )),
                 ("Se chiudo il programma perdo dei talloncini?", (
                     "Quelli emessi mentre era chiuso si', ma al riavvio il programma "
@@ -1150,7 +1278,7 @@ class WikiWindow(ctk.CTkToplevel):
             text=(
                 f"Nessun capitolo contiene \"{self.entry_cerca.get().strip()}\". "
                 "Prova con una parola piu' corta: taglio, stampante, ristampa, "
-                "coperti, omaggi, pagamenti, note."
+                "coperti, omaggi, pagamenti, resto, sospesi, backup, note."
             ),
             font=ctk.CTkFont(size=12), text_color=PALETTE["muted"],
             wraplength=self.LARGHEZZA_TESTO, justify="left",

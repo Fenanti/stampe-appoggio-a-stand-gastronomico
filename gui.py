@@ -1,12 +1,12 @@
 """
 Interfaccia grafica del Talloncini Daemon (CustomTkinter).
 
-Schede: Ristampa · Chiusura · Articoli · Configurazione · Personalizzazione.
-Il riferimento temporale e' sempre il giorno reale dell'ordine.
+Schede: Ristampa · Chiusura · Articoli · Configurazione · Personalizzazione ·
+Manutenzione. Il riferimento temporale e' sempre il giorno reale dell'ordine.
 
-La scheda Configurazione ha una sola riga di comando sempre visibile
-(tendina, Aggiorna elenco, Salva configurazione, TEST) e UNA sola sezione
-di manutenzione: ogni widget viene creato una volta sola.
+La scheda Manutenzione raccoglie le operazioni non reversibili: svuota gli
+ordini sospesi e, con doppia conferma, pulisce tutti i movimenti del database
+creando prima, su SQLite, un backup automatico coerente in C:\\sagra.
 """
 import threading
 import time
@@ -28,6 +28,7 @@ from chiusura import (
 from configurazione import Config
 from database import DB
 from logger import log, set_attivo
+from percorsi import SAGRA_DIR
 from ristampa import ristampa_ordine
 from stampante import elenco_stampanti, stampa_talloncino, stampa_testo
 from tema import COLORI_ESITO, PALETTE, REPARTO_LABEL, applica_tema
@@ -189,11 +190,13 @@ class App(ctk.CTk):
         self.tabs.add("Articoli")
         self.tabs.add("Configurazione")
         self.tabs.add("Personalizzazione")
+        self.tabs.add("Manutenzione")
         self._tab_ristampa(self.tabs.tab("Ristampa"))
         self._tab_chiusura(self.tabs.tab("Chiusura"))
         self._tab_articoli(self.tabs.tab("Articoli"))
         self._tab_configurazione(self.tabs.tab("Configurazione"))
         self._tab_personalizzazione(self.tabs.tab("Personalizzazione"))
+        self._tab_manutenzione(self.tabs.tab("Manutenzione"))
         self.tabs.set("Ristampa")
 
     def _scheda_cambiata(self):
@@ -202,7 +205,7 @@ class App(ctk.CTk):
             self._assicura_checkbox()
         elif nome == "Ristampa":
             self._carica_ordini_recenti()
-        elif nome == "Configurazione":
+        elif nome == "Manutenzione":
             self._aggiorna_conteggio_sospesi()
 
     # ------------------------------ RISTAMPA ------------------------------
@@ -1066,7 +1069,6 @@ class App(ctk.CTk):
                      font=self._f("h1", size=16, weight="bold")).pack(anchor="w",
                                                                       pady=(6, 4))
 
-        # Unica riga di comando, sempre visibile: niente pulsanti fuori schermo.
         riga = ctk.CTkFrame(tab, fg_color="transparent")
         riga.pack(fill="x", pady=(0, 6))
         self.combo = ctk.CTkComboBox(riga, values=elenco_stampanti() or ["-"],
@@ -1140,157 +1142,6 @@ class App(ctk.CTk):
                           "nell'ordine; altrimenti vince il valore del database.",
                      font=self._f("hint", size=10), text_color=PALETTE["muted"],
                      wraplength=420, justify="left").pack(side="left", padx=8)
-
-        # Unica sezione di manutenzione: il duplicato era il bug visivo.
-        ctk.CTkFrame(tab, height=2, fg_color=PALETTE["line"]).pack(fill="x", pady=(10, 6))
-        ctk.CTkLabel(tab, text="Manutenzione cassa",
-                     font=self._f("h3", size=11, weight="bold"),
-                     text_color=PALETTE["amber"]).pack(anchor="w")
-
-        riga_sospesi = ctk.CTkFrame(tab, fg_color="transparent")
-        riga_sospesi.pack(fill="x", pady=(2, 4))
-        self.btn_pulisci_sospesi = ctk.CTkButton(
-            riga_sospesi, text="Svuota ordini sospesi", width=170, height=32,
-            fg_color=PALETTE["red"], hover_color="#c0392b",
-            text_color=PALETTE["paper"], font=self._f("btn12", size=12, weight="bold"),
-            command=self._pulisci_sospesi)
-        self.btn_pulisci_sospesi.pack(side="left", padx=(0, 8))
-        self.lbl_sospesi = ctk.CTkLabel(
-            riga_sospesi, text="conto in corso...",
-            font=self._f("hint", size=10), text_color=PALETTE["muted"],
-            wraplength=430, justify="left")
-        self.lbl_sospesi.pack(side="left", fill="x", expand=True)
-
-        ctk.CTkLabel(
-            tab,
-            text="Elimina definitivamente gli ordini lasciati in sospeso dalla "
-                 "cassa e riporta il loro progressivo a zero. Utile a inizio "
-                 "stagione o dopo ordini di prova. Operazione non reversibile.",
-            font=self._f("hint", size=10), text_color=PALETTE["muted"],
-            wraplength=600, justify="left").pack(anchor="w", padx=(2, 0))
-
-    # ------------------------- ordini sospesi -------------------------
-    def _aggiorna_conteggio_sospesi(self):
-        threading.Thread(target=self._conteggio_sospesi_thread, daemon=True).start()
-
-    def _conteggio_sospesi_thread(self):
-        try:
-            n = self.db.conteggio_sospesi()
-        except Exception:  # noqa: BLE001 - si mostra il messaggio, non il crash
-            log(traceback.format_exc())
-            n = None
-        self.after(0, self._mostra_conteggio_sospesi, n)
-
-    def _mostra_conteggio_sospesi(self, n):
-        if n is None:
-            self.lbl_sospesi.configure(
-                text="Tabella sospesi non presente o non leggibile in questo database.",
-                text_color=PALETTE["muted"])
-            self.btn_pulisci_sospesi.configure(state="disabled")
-            return
-        self.btn_pulisci_sospesi.configure(state="normal")
-        self.lbl_sospesi.configure(
-            text=(f"Ordini sospesi presenti: {n}." if n
-                  else "Nessun ordine sospeso: la tabella e' gia' pulita."),
-            text_color=PALETTE["amber"] if n else PALETTE["muted"])
-
-    def _pulisci_sospesi(self):
-        if not messagebox.askyesno(
-                "Svuota ordini sospesi",
-                "Vuoi eliminare TUTTI gli ordini sospesi e riportare il loro "
-                "progressivo a zero?\n\nL'operazione non e' reversibile."):
-            return
-        self.btn_pulisci_sospesi.configure(state="disabled", text="Pulizia...")
-        threading.Thread(target=self._pulisci_sospesi_thread, daemon=True).start()
-
-    def _pulisci_sospesi_thread(self):
-        try:
-            rimossi, azzerato = self.db.pulisci_sospesi()
-            msg = (f"Eliminati {rimossi} ordini sospesi; progressivo azzerato."
-                   if azzerato else
-                   f"Eliminati {rimossi} ordini sospesi; progressivo gia' a zero.")
-            livello = "ok"
-        except LookupError:
-            msg = "Tabella sospesi non presente in questo database."
-            livello = "info"
-        except Exception:  # noqa: BLE001 - la GUI non deve morire
-            log(traceback.format_exc())
-            msg = "Pulizia non riuscita: vedi il log."
-            livello = "errore"
-        self.after(0, self._esito_sospesi, msg, livello)
-
-    def _esito_sospesi(self, msg, livello):
-        self.btn_pulisci_sospesi.configure(state="normal",
-                                           text="Svuota ordini sospesi")
-        colore = {"ok": PALETTE["green"],
-                  "errore": PALETTE["red"]}.get(livello, PALETTE["muted"])
-        self.lbl_sospesi.configure(text=msg, text_color=colore)
-        log(f"Sospesi: {msg}")
-
-    def _salva_importo_coperto(self):
-        try:
-            valore = float(self.entry_importo_coperto.get().strip().replace(",", "."))
-        except ValueError:
-            self.entry_importo_coperto.delete(0, "end")
-            self.entry_importo_coperto.insert(0, f"{self._importo_coperto_cfg:.2f}")
-            return False
-        if hasattr(self.cfg, "set_importo_coperto"):
-            self.cfg.set_importo_coperto(valore)
-            self.cfg.save()
-        log(f"Importo coperto salvato: EUR {valore:.2f}")
-        return True
-
-    def _aggiorna_stampanti(self):
-        valori = elenco_stampanti() or ["-"]
-        self.combo.configure(values=valori)
-        if self.cfg.stampante in valori:
-            self.combo.set(self.cfg.stampante)
-
-    def _salva_stampante_live(self, scelta):
-        self.cfg.set_stampante(scelta)
-        self.cfg.save()
-        self._aggiorna_pillole()
-        log(f"Stampante selezionata: {scelta}")
-
-    def _salva_mode_live(self, scelta):
-        self.cfg.set_modalita_stampa(scelta)
-        self.cfg.save()
-        self._aggiorna_pillole()
-        log(f"Modalita' di stampa: {scelta}")
-
-    def _salva_cassa_live(self):
-        self.cfg.set_ignora_cassa_veloce(self.var_cassa_veloce.get())
-        self.cfg.save()
-
-    def _salva_talloncini_live(self):
-        attivi = self.var_talloncini.get()
-        self.cfg.set_talloncini_attivi(attivi)
-        self.cfg.save()
-        log(f"Stampa talloncini: {'abilitata' if attivi else 'disabilitata'}")
-
-    def _salva_log_live(self):
-        attivo = self.var_log.get()
-        self.cfg.set_log_attivo(attivo)
-        self.cfg.save()
-        set_attivo(attivo)
-        self._aggiorna_pillole()
-        log(f"Produzione file di log: {'attiva' if attivo else 'disattiva'}")
-
-    def test_stampa(self):
-        stampante = self.combo.get()
-        if not stampante or stampante == "-":
-            log("Test stampa annullato: nessuna stampante selezionata.")
-            return
-        threading.Thread(target=self._test_stampa_thread,
-                         args=(self.cfg.modalita_stampa, stampante), daemon=True).start()
-
-    def _test_stampa_thread(self, modalita, stampante):
-        try:
-            stampa_talloncino(modalita, stampante, "TEST STAMPANTE", 0)
-            log(f"Stampa di test inviata a {stampante} [{modalita}]")
-        except Exception:  # noqa: BLE001 - la GUI non deve morire
-            log("Errore durante la stampa di test:")
-            log(traceback.format_exc())
 
     # --------------------------- PERSONALIZZAZIONE ---------------------------
     def _tab_personalizzazione(self, tab):
@@ -1396,6 +1247,290 @@ class App(ctk.CTk):
         self.cfg.set_note_stampa(testo)
         self.cfg.save()
         log(f"Note di fine scontrino salvate ({len(testo.splitlines())} righe).")
+
+    # ------------------------------ MANUTENZIONE ------------------------------
+    # ------------------------------ MANUTENZIONE ------------------------------
+    def _tab_manutenzione(self, tab):
+        ctk.CTkLabel(tab, text="Manutenzione database",
+                     font=self._f("h1", size=16, weight="bold")).pack(anchor="w",
+                                                                      pady=(6, 2))
+        ctk.CTkLabel(
+            tab,
+            text="Operazioni straordinarie sulla cassa. Leggere bene prima di "
+                 "premere: sono azioni non reversibili.",
+            font=self._f("sottotitolo", size=11), text_color=PALETTE["muted"],
+            wraplength=640, justify="left").pack(anchor="w", pady=(0, 8))
+
+        ctk.CTkLabel(tab, text="Ordini sospesi",
+                     font=self._f("h3", size=11, weight="bold"),
+                     text_color=PALETTE["amber"]).pack(anchor="w")
+        riga_sospesi = ctk.CTkFrame(tab, fg_color="transparent")
+        riga_sospesi.pack(fill="x", pady=(2, 2))
+        self.btn_pulisci_sospesi = ctk.CTkButton(
+            riga_sospesi, text="Svuota ordini sospesi", width=170, height=32,
+            fg_color=PALETTE["red"], hover_color="#c0392b",
+            text_color=PALETTE["paper"], font=self._f("btn12", size=12, weight="bold"),
+            command=self._pulisci_sospesi)
+        self.btn_pulisci_sospesi.pack(side="left", padx=(0, 8))
+        self.lbl_sospesi = ctk.CTkLabel(
+            riga_sospesi, text="conto in corso...",
+            font=self._f("hint", size=10), text_color=PALETTE["muted"],
+            wraplength=430, justify="left")
+        self.lbl_sospesi.pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(
+            tab,
+            text="Elimina gli ordini lasciati in sospeso dalla cassa e riporta il "
+                 "loro progressivo a zero. Non tocca gli ordini gia' battuti.",
+            font=self._f("hint", size=10), text_color=PALETTE["muted"],
+            wraplength=600, justify="left").pack(anchor="w", padx=(2, 0))
+
+        ctk.CTkFrame(tab, height=2, fg_color=PALETTE["line"]).pack(fill="x", pady=(12, 8))
+
+        ctk.CTkLabel(tab, text="Pulizia completa movimenti",
+                     font=self._f("h3", size=11, weight="bold"),
+                     text_color=PALETTE["red"]).pack(anchor="w")
+        riga_pulizia = ctk.CTkFrame(tab, fg_color="transparent")
+        riga_pulizia.pack(fill="x", pady=(2, 2))
+        self.btn_pulisci_db = ctk.CTkButton(
+            riga_pulizia, text="Pulisci database", width=170, height=32,
+            fg_color=PALETTE["red"], hover_color="#c0392b",
+            text_color=PALETTE["paper"], font=self._f("btn12", size=12, weight="bold"),
+            command=self._pulisci_database)
+        self.btn_pulisci_db.pack(side="left", padx=(0, 8))
+        self.lbl_pulizia = ctk.CTkLabel(
+            riga_pulizia, text="",
+            font=self._f("hint", size=10), text_color=PALETTE["muted"],
+            wraplength=430, justify="left")
+        self.lbl_pulizia.pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(
+            tab,
+            text="Cancella TUTTI i movimenti: ordini, righe, articoli venduti, "
+                 "sospesi e totali per serata, azzerando i progressivi. Su SQLite "
+                 "viene prima creato un backup automatico in C:\\sagra.",
+            font=self._f("hint", size=10), text_color=PALETTE["muted"],
+            wraplength=600, justify="left").pack(anchor="w", padx=(2, 0))
+
+        self.var_anagrafiche = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(
+            tab,
+            text="Cancella anche le anagrafiche: articoli, tipologie e metodi "
+                 "di pagamento",
+            variable=self.var_anagrafiche,
+            command=self._aggiorna_avviso_pulizia).pack(anchor="w", pady=(8, 2))
+        self.lbl_avviso_pulizia = ctk.CTkLabel(
+            tab, text="", font=self._f("hint", size=10),
+            text_color=PALETTE["muted"], wraplength=600, justify="left")
+        self.lbl_avviso_pulizia.pack(anchor="w", padx=(26, 0))
+        self._aggiorna_avviso_pulizia()
+
+    def _aggiorna_avviso_pulizia(self):
+        if self.var_anagrafiche.get():
+            self.lbl_avviso_pulizia.configure(
+                text="ATTENZIONE: senza anagrafiche la cassa resta senza listino "
+                     "e senza metodi di pagamento, e vanno reimportati dal "
+                     "gestionale prima di riaprire. Usa questa opzione solo su un "
+                     "database di prova.",
+                text_color=PALETTE["red"])
+        else:
+            self.lbl_avviso_pulizia.configure(
+                text="Senza questa casella articoli, tipologie e metodi di "
+                     "pagamento restano intatti: e' l'opzione consigliata per "
+                     "iniziare una nuova stagione sullo stesso listino.",
+                text_color=PALETTE["muted"])
+
+    # ------------------------- ordini sospesi -------------------------
+    def _aggiorna_conteggio_sospesi(self):
+        threading.Thread(target=self._conteggio_sospesi_thread, daemon=True).start()
+
+    def _conteggio_sospesi_thread(self):
+        try:
+            n = self.db.conteggio_sospesi()
+        except Exception:  # noqa: BLE001 - si mostra il messaggio, non il crash
+            log(traceback.format_exc())
+            n = None
+        self.after(0, self._mostra_conteggio_sospesi, n)
+
+    def _mostra_conteggio_sospesi(self, n):
+        if n is None:
+            self.lbl_sospesi.configure(
+                text="Tabella sospesi non presente o non leggibile in questo database.",
+                text_color=PALETTE["muted"])
+            self.btn_pulisci_sospesi.configure(state="disabled")
+            return
+        self.btn_pulisci_sospesi.configure(state="normal")
+        self.lbl_sospesi.configure(
+            text=(f"Ordini sospesi presenti: {n}." if n
+                  else "Nessun ordine sospeso: la tabella e' gia' pulita."),
+            text_color=PALETTE["amber"] if n else PALETTE["muted"])
+
+    def _pulisci_sospesi(self):
+        if not messagebox.askyesno(
+                "Svuota ordini sospesi",
+                "Vuoi eliminare TUTTI gli ordini sospesi e riportare il loro "
+                "progressivo a zero?\n\nL'operazione non e' reversibile."):
+            return
+        self.btn_pulisci_sospesi.configure(state="disabled", text="Pulizia...")
+        threading.Thread(target=self._pulisci_sospesi_thread, daemon=True).start()
+
+    def _pulisci_sospesi_thread(self):
+        try:
+            rimossi, azzerato = self.db.pulisci_sospesi()
+            msg = (f"Eliminati {rimossi} ordini sospesi; progressivo azzerato."
+                   if azzerato else
+                   f"Eliminati {rimossi} ordini sospesi; progressivo gia' a zero.")
+            livello = "ok"
+        except LookupError:
+            msg = "Tabella sospesi non presente in questo database."
+            livello = "info"
+        except Exception:  # noqa: BLE001 - la GUI non deve morire
+            log(traceback.format_exc())
+            msg = "Pulizia non riuscita: vedi il log."
+            livello = "errore"
+        self.after(0, self._esito_sospesi, msg, livello)
+
+    def _esito_sospesi(self, msg, livello):
+        self.btn_pulisci_sospesi.configure(state="normal",
+                                           text="Svuota ordini sospesi")
+        colore = {"ok": PALETTE["green"],
+                  "errore": PALETTE["red"]}.get(livello, PALETTE["muted"])
+        self.lbl_sospesi.configure(text=msg, text_color=colore)
+        log(f"Sospesi: {msg}")
+
+    # ------------------------- pulizia completa -------------------------
+    def _pulisci_database(self):
+        anagrafiche = self.var_anagrafiche.get()
+        testo = ("Stai per cancellare TUTTI i movimenti del database:\n"
+                 "ordini, righe, articoli venduti, sospesi e totali per serata.\n")
+        if anagrafiche:
+            testo += ("\nVerranno cancellate ANCHE le anagrafiche:\n"
+                      "articoli, tipologie e metodi di pagamento.\n"
+                      "La cassa restera' senza listino fino al prossimo import.\n")
+        else:
+            testo += ("\nRestano intatti: articoli, tipologie, metodi di "
+                      "pagamento,\nconfigurazione del gestionale.\n")
+        testo += "\nL'operazione NON e' reversibile. Continuare?"
+        if not messagebox.askyesno("Pulisci database - avviso 1 di 2", testo):
+            return
+
+        backup_ok = False
+        percorso_backup = ""
+        if self.db.backend == "sqlite":
+            percorso_backup = str(
+                SAGRA_DIR / f"backup_movimenti_{time.strftime('%Y%m%d_%H%M%S')}.db")
+            backup_ok = self.db.backup_sqlite_su(percorso_backup)
+
+        if self.db.backend == "sqlite":
+            testo2 = ("Ultimo avviso: conferma per procedere con la cancellazione.\n\n"
+                      + (f"Backup automatico creato in:\n{percorso_backup}"
+                         if backup_ok else
+                         "ATTENZIONE: il backup automatico NON e' riuscito.\n"
+                         "Procedere comunque senza copia di sicurezza?"))
+        else:
+            testo2 = ("Database PostgreSQL: nessun backup automatico disponibile.\n"
+                      "Assicurati di avere un dump recente prima di procedere.\n\n"
+                      "Confermi la cancellazione di tutti i movimenti?")
+        if anagrafiche:
+            testo2 += ("\n\nConfermi ANCHE la cancellazione di articoli, tipologie "
+                       "e metodi di pagamento?")
+        if not messagebox.askyesno("Pulisci database - avviso 2 di 2", testo2):
+            return
+
+        self.btn_pulisci_db.configure(state="disabled", text="Pulizia...")
+        self.btn_pulisci_sospesi.configure(state="disabled")
+        threading.Thread(target=self._pulisci_database_thread,
+                         args=(anagrafiche, backup_ok, percorso_backup),
+                         daemon=True).start()
+
+    def _pulisci_database_thread(self, anagrafiche, backup_ok, percorso_backup):
+        try:
+            esiti = self.db.pulisci_movimenti(anagrafiche)
+            self.cfg.set_ultimo_id(0)
+            totale = sum(n for _, n in esiti)
+            dettaglio = ", ".join(f"{t}: {n}" for t, n in esiti if n) or "nessuna riga"
+            msg = f"Cancellati {totale} record ({dettaglio}). Progressivi azzerati."
+            if anagrafiche:
+                msg += " Anagrafiche azzerate: reimporta il listino dal gestionale."
+            if backup_ok:
+                msg += f" Backup: {percorso_backup}"
+            livello = "ok"
+        except Exception:  # noqa: BLE001 - la GUI non deve morire
+            log(traceback.format_exc())
+            msg = "Pulizia non riuscita: vedi il log."
+            livello = "errore"
+        self.after(0, self._esito_pulizia, msg, livello)
+
+    def _esito_pulizia(self, msg, livello):
+        self.btn_pulisci_db.configure(state="normal", text="Pulisci database")
+        colore = PALETTE["green"] if livello == "ok" else PALETTE["red"]
+        self.lbl_pulizia.configure(text=msg, text_color=colore)
+        log(f"Pulizia database: {msg}")
+        self._aggiorna_conteggio_sospesi()
+
+    # ------------------------------ configurazione: azioni ------------------------------
+    def _salva_importo_coperto(self):
+        try:
+            valore = float(self.entry_importo_coperto.get().strip().replace(",", "."))
+        except ValueError:
+            self.entry_importo_coperto.delete(0, "end")
+            self.entry_importo_coperto.insert(0, f"{self._importo_coperto_cfg:.2f}")
+            return False
+        if hasattr(self.cfg, "set_importo_coperto"):
+            self.cfg.set_importo_coperto(valore)
+            self.cfg.save()
+        log(f"Importo coperto salvato: EUR {valore:.2f}")
+        return True
+
+    def _aggiorna_stampanti(self):
+        valori = elenco_stampanti() or ["-"]
+        self.combo.configure(values=valori)
+        if self.cfg.stampante in valori:
+            self.combo.set(self.cfg.stampante)
+
+    def _salva_stampante_live(self, scelta):
+        self.cfg.set_stampante(scelta)
+        self.cfg.save()
+        self._aggiorna_pillole()
+        log(f"Stampante selezionata: {scelta}")
+
+    def _salva_mode_live(self, scelta):
+        self.cfg.set_modalita_stampa(scelta)
+        self.cfg.save()
+        self._aggiorna_pillole()
+        log(f"Modalita' di stampa: {scelta}")
+
+    def _salva_cassa_live(self):
+        self.cfg.set_ignora_cassa_veloce(self.var_cassa_veloce.get())
+        self.cfg.save()
+
+    def _salva_talloncini_live(self):
+        attivi = self.var_talloncini.get()
+        self.cfg.set_talloncini_attivi(attivi)
+        self.cfg.save()
+        log(f"Stampa talloncini: {'abilitata' if attivi else 'disabilitata'}")
+
+    def _salva_log_live(self):
+        attivo = self.var_log.get()
+        self.cfg.set_log_attivo(attivo)
+        self.cfg.save()
+        set_attivo(attivo)
+        self._aggiorna_pillole()
+        log(f"Produzione file di log: {'attiva' if attivo else 'disattiva'}")
+
+    def test_stampa(self):
+        stampante = self.combo.get()
+        if not stampante or stampante == "-":
+            log("Test stampa annullato: nessuna stampante selezionata.")
+            return
+        threading.Thread(target=self._test_stampa_thread,
+                         args=(self.cfg.modalita_stampa, stampante), daemon=True).start()
+
+    def _test_stampa_thread(self, modalita, stampante):
+        try:
+            stampa_talloncino(modalita, stampante, "TEST STAMPANTE", 0)
+            log(f"Stampa di test inviata a {stampante} [{modalita}]")
+        except Exception:  # noqa: BLE001 - la GUI non deve morire
+            log("Errore durante la stampa di test:")
+            log(traceback.format_exc())
 
     # ============================== FOOTER ==============================
     def _build_footer(self):

@@ -1,26 +1,32 @@
-"""Riepilogo chiusura: totali incasso, coperti, pagamenti, omaggi e distinta.
+"""Riepilogo chiusura: totali incasso, coperti, cauzioni, pagamenti, omaggi.
 
 Due criteri di raggruppamento, selezionabili dall'interfaccia:
   - Giorno: la data reale dell'ordine (colonna data).
   - Serata: la sessione di cassa del gestionale (colonna serata).
 
+Incasso: in questo gestionale 'totalePagato' contiene la banconota
+consegnata, non il conto: il vero incassato e' totalePagato MENO il resto
+(colonna 'resto'). Tutte le somme monetarie (riepilogo giorni, totale
+periodo, ripartizione pagamenti) usano l'espressione netta, cosi' i totali
+coincidono con quelli del gestionale al centesimo.
+
 Prezzi: la distinta usa il prezzo REALE dell'ordine, letto dal dettaglio della
 riga, mai 'quantita' x prezzo di listino corrente'.
 
-Coperti: importo da totale_coperto se il gestionale lo salva, altrimenti
-coperti x importo unitario configurato. Nella riconciliazione i coperti si
-SOMMANO alla distinta per arrivare all'incasso; lo scarto residuo e' quello
-vero (sconti/rettifiche).
+Pagamenti: ogni ordine concorre con il metodo realmente registrato; gli ordini
+SENZA metodo escono in una riga propria '(senza metodo)' invece di gonfiare i
+Contanti.
 
-Pagamenti: totali per metodo letti da ordini.tipo_pagamento, ordinati come
-nella tabella tipo_pagamenti; gli ordini senza metodo ricadono sul default
-(id 1, Contanti). Gli omaggi sono esclusi: non sono incassati.
+Coperti: somma della colonna coperti sugli ordini non omaggio; l'importo viene
+dalla configurazione se il gestionale non lo salva nell'ordine.
+Cauzioni: se il gestionale le salva in una colonna dedicata, escono come riga
+propria della riconciliazione.
 
-Menu omaggio: esclusi da incasso, distinta e coperti. In stampa compaiono in
-una sezione a parte con il totale del SINGOLO articolo.
+Riconciliazione: distinta + coperti + cauzioni = incasso; lo scarto residuo,
+se resta, e' quello vero (sconti/rettifiche/arrotondamenti).
 
-Note personalizzate: fino a RIGHE_NOTE_MAX righe, centrate sulla larghezza di
-stampa, aggiunte in coda dopo il saluto.
+Menu omaggio: esclusi da incasso, distinta e coperti (come nei totali di GSG);
+compaiono in una sezione a parte con il totale del singolo articolo.
 
 Layout di stampa a tre colonne fisse: 42 su carta 80 mm, 32 su carta 58 mm.
 """
@@ -38,6 +44,9 @@ COLONNE_OMAGGIO = ("menu_omaggio", "omaggio", "menuomaggio", "persona_menu_omagg
 COLONNE_COPERTI_NUM = ("coperti",)
 COLONNE_COPERTI_IMP = ("totale_coperto", "totalecoperto", "importo_coperto",
                        "totale_coperti")
+COLONNE_CAUZIONI = ("cauzione", "cauzioni", "totale_cauzione", "totali_cauzioni",
+                    "totale_cauzione_euro", "deposito", "depositi",
+                    "totale_deposito", "cauzioni_totale")
 COLONNE_PREZZO_RIGA = ("prezzo", "prezzounitario", "prezzo_unitario",
                        "prezzovendita", "importo", "totale", "totale_riga", "valore")
 COLONNE_PAGAMENTO_ORDINE = ("tipo_pagamento", "pagamento", "metodo_pagamento")
@@ -45,7 +54,7 @@ TABELLE_PAGAMENTI = ("tipo_pagamenti", "tipi_pagamento", "pagamenti",
                      "metodi_pagamento")
 COLONNE_NOME_PAGAMENTO = ("tipo_pagamento", "descrizione", "nome")
 
-_NOME_CONTANTI = "Contanti"
+SENZA_METODO = "(senza metodo)"
 _GIA_SEGNALATI: set = set()
 
 
@@ -79,6 +88,7 @@ class DatiPeriodo:
     omaggi: list = field(default_factory=list)
     coperti: int = 0
     importo_coperti: float = 0.0
+    cauzioni: float = 0.0
     ordini_omaggio: int = 0
     pagamenti: list = field(default_factory=list)
 
@@ -96,6 +106,26 @@ def _colonna_ordini(db: DB, candidati):
         if nome in reali:
             return db.quot(reali[nome])
     return None
+
+
+def _expr_pagato(db: DB, alias: str = "o") -> str:
+    """Importo realmente incassato: totalePagato al netto del resto.
+
+    Se la colonna 'resto' non esiste (impianti che registrano gia' il netto)
+    l'espressione degenera nel solo totalePagato, senza cambiare comportamento.
+    """
+    reali = db.colonne_reali("ordini")
+    pagato = db.quot(reali.get("totalepagato", "totalePagato"))
+    if "resto" not in reali:
+        return f"COALESCE({alias}.{pagato}, 0)"
+    _segnala_una_volta(
+        "resto_netto",
+        "Colonna 'resto' rilevata in 'ordini': incasso, riepilogo giorni e "
+        "pagamenti sono calcolati al netto del resto, come nei totali del "
+        "gestionale",
+    )
+    resto = db.quot(reali["resto"])
+    return (f"COALESCE({alias}.{pagato}, 0) - COALESCE({alias}.{resto}, 0)")
 
 
 def cond_omaggio(db: DB, alias: str = "o") -> str:
@@ -149,39 +179,16 @@ def _metodi_pagamento(db: DB) -> list:
         return []
 
 
-def _nome_pagamento_default(db: DB) -> str:
-    tab, nome_col, _ = _tabella_pagamenti(db)
-    if tab is None:
-        return _NOME_CONTANTI
-    reali = db.colonne_reali(tab)
-    id_col = reali.get("id")
-    pref_col = reali.get("predefinito")
-    try:
-        if id_col:
-            r = db.query(f"SELECT {db.quot(nome_col)} AS n FROM {db.quot(tab)} "
-                         f"WHERE {db.quot(id_col)} = 1")
-            if r and r[0]["n"]:
-                return str(r[0]["n"])
-        if pref_col:
-            r = db.query(f"SELECT {db.quot(nome_col)} AS n FROM {db.quot(tab)} "
-                         f"WHERE {db.quot(pref_col)} = TRUE LIMIT 1")
-            if r and r[0]["n"]:
-                return str(r[0]["n"])
-    except Exception as err:  # noqa: BLE001 - si ripiega sul nome noto
-        log(f"Lettura metodo di pagamento default non riuscita: {err}")
-    return _NOME_CONTANTI
-
-
 def fetch_riepilogo_serate(db: DB, per_giorno: bool = True,
                            limite: int = LIMITE_GIORNI) -> list[SerataRiepilogo]:
     chiave, sorgente = _chiave_data(db, per_giorno)
-    pagato = db.col("ordini", "totalePagato")
+    netto = _expr_pagato(db)
     omaggio = cond_omaggio(db)
     limite = max(1, int(limite))
     try:
         righe = db.query(
             f"SELECT {chiave} AS giornata, "
-            f"SUM(CASE WHEN {omaggio} THEN 0 ELSE COALESCE(o.{pagato}, 0) END) AS totale, "
+            f"SUM(CASE WHEN {omaggio} THEN 0 ELSE {netto} END) AS totale, "
             f"COUNT(*) AS ordini, "
             f"SUM(CASE WHEN {omaggio} THEN 1 ELSE 0 END) AS omaggi "
             f"FROM ordini o WHERE {chiave} IS NOT NULL "
@@ -204,13 +211,13 @@ def fetch_riepilogo_serate(db: DB, per_giorno: bool = True,
 def fetch_totale_periodo(db: DB, pattern: str = "",
                          per_giorno: bool = True) -> float:
     chiave, sorgente = _chiave_data(db, per_giorno)
-    pagato = db.col("ordini", "totalePagato")
+    netto = _expr_pagato(db)
     omaggio = cond_omaggio(db)
     like_pattern = f"{pattern}%" if pattern else "%"
     try:
         righe = db.query(
-            f"SELECT SUM(CASE WHEN {omaggio} THEN 0 ELSE COALESCE(o.{pagato}, 0) END) "
-            f"AS totale FROM ordini o WHERE {chiave} LIKE ?", (like_pattern,))
+            f"SELECT SUM(CASE WHEN {omaggio} THEN 0 ELSE {netto} END) AS totale "
+            f"FROM ordini o WHERE {chiave} LIKE ?", (like_pattern,))
         return float(righe[0]["totale"] or 0) if righe else 0.0
     except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
         log(f"Errore totale periodo ({sorgente}, {pattern}): {err}")
@@ -251,8 +258,32 @@ def fetch_coperti_periodo(db: DB, pattern: str = "", per_giorno: bool = True):
         return 0, None, 0
 
 
+def fetch_cauzioni_periodo(db: DB, pattern: str = "",
+                           per_giorno: bool = True) -> float:
+    """Somma delle cauzioni/depositi del periodo; 0 se la colonna non esiste."""
+    col = _colonna_ordini(db, COLONNE_CAUZIONI)
+    if col is None:
+        return 0.0
+    chiave, sorgente = _chiave_data(db, per_giorno)
+    omaggio = cond_omaggio(db)
+    like_pattern = f"{pattern}%" if pattern else "%"
+    try:
+        righe = db.query(
+            f"SELECT SUM(CASE WHEN {omaggio} THEN 0 ELSE COALESCE(o.{col}, 0) END) "
+            f"AS cauzioni FROM ordini o WHERE {chiave} LIKE ?", (like_pattern,))
+        return float(righe[0]["cauzioni"] or 0) if righe else 0.0
+    except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
+        log(f"Errore cauzioni periodo ({sorgente}, {pattern}): {err}")
+        return 0.0
+
+
 def fetch_pagamenti_periodo(db: DB, pattern: str = "",
                             per_giorno: bool = True) -> list:
+    """[(metodo, totale netto)] per gli ordini paganti.
+
+    Gli importi sono al netto del resto, altrimenti il secchio CONTANTI
+    conterrebbe anche le banconote tornate indietro al cliente.
+    """
     reali = db.colonne_reali("ordini")
     col_pag = next((reali[c] for c in COLONNE_PAGAMENTO_ORDINE if c in reali), None)
     if col_pag is None:
@@ -264,18 +295,17 @@ def fetch_pagamenti_periodo(db: DB, pattern: str = "",
         return []
 
     chiave, sorgente = _chiave_data(db, per_giorno)
-    pagato = db.col("ordini", "totalePagato")
+    netto = _expr_pagato(db)
     omaggio = cond_omaggio(db)
-    default = _nome_pagamento_default(db)
     like_pattern = f"{pattern}%" if pattern else "%"
 
     try:
         righe = db.query(
-            f"SELECT COALESCE(NULLIF(TRIM(o.{db.quot(col_pag)}), ''), ?) AS metodo, "
-            f"SUM(COALESCE(o.{pagato}, 0)) AS totale "
-            f"FROM ordini o WHERE {chiave} LIKE ? AND NOT {omaggio} "
+            f"SELECT COALESCE(TRIM(o.{db.quot(col_pag)}), '') AS metodo, "
+            f"SUM(CASE WHEN {omaggio} THEN 0 ELSE {netto} END) AS totale "
+            f"FROM ordini o WHERE {chiave} LIKE ? "
             f"GROUP BY 1",
-            (default, like_pattern))
+            (like_pattern,))
     except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
         log(f"Errore totali per pagamento ({sorgente}, {pattern}): {err}")
         return []
@@ -283,12 +313,21 @@ def fetch_pagamenti_periodo(db: DB, pattern: str = "",
     metodi = _metodi_pagamento(db)
     canonico = {m.casefold(): m for m in metodi}
     indice = {m.casefold(): i for i, m in enumerate(metodi)}
+    indice[SENZA_METODO.casefold()] = len(metodi) + 1
 
     accorpati: dict = {}
     for r in righe:
         grezzo = str(r["metodo"] or "").strip()
-        nome = canonico.get(grezzo.casefold(), grezzo or default)
+        nome = SENZA_METODO if not grezzo else canonico.get(grezzo.casefold(), grezzo)
         accorpati[nome] = accorpati.get(nome, 0.0) + float(r["totale"] or 0)
+
+    if SENZA_METODO in accorpati and abs(accorpati[SENZA_METODO]) > 0.005:
+        _segnala_una_volta(
+            "senza_metodo",
+            f"ATTENZIONE: ci sono ordini senza metodo di pagamento compilato "
+            f"(EUR {accorpati[SENZA_METODO]:.2f}): restano in una riga propria "
+            f"e non vengono contati come Contanti",
+        )
 
     return [(nome, round(tot, 2))
             for nome, tot in sorted(
@@ -436,6 +475,7 @@ def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
         omaggi=fetch_articoli_venduti(db, pattern, per_giorno, omaggi=True),
         coperti=coperti,
         importo_coperti=importo_coperti,
+        cauzioni=round(fetch_cauzioni_periodo(db, pattern, per_giorno), 2),
         ordini_omaggio=ordini_omaggio,
         pagamenti=fetch_pagamenti_periodo(db, pattern, per_giorno),
     )
@@ -449,6 +489,7 @@ def costruisci_layout_stampa(
     titolo: str = "TOTALI SERATA",
     coperti: int = 0,
     importo_coperti: float = 0.0,
+    cauzioni: float = 0.0,
     omaggi: list[ArticoloVenduto] | None = None,
     ordini_omaggio: int = 0,
     pagamenti: list | None = None,
@@ -533,7 +574,9 @@ def costruisci_layout_stampa(
     if coperti:
         unitario = (importo_coperti / coperti) if coperti else 0.0
         out.append(riga(f"COPERTI {coperti} x {unitario:.2f}", None, importo_coperti))
-    residuo = totale - (totale_distinta + importo_coperti)
+    if abs(cauzioni) > 0.005:
+        out.append(riga("CAUZIONI/DEPOSITI", None, cauzioni))
+    residuo = totale - (totale_distinta + importo_coperti + cauzioni)
     if abs(residuo) > 0.005:
         out.append(riga("Sconti/rettifiche", None, residuo))
     out.append(linea_piena)
