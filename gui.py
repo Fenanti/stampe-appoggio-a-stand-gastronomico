@@ -19,11 +19,13 @@ import customtkinter as ctk
 from chiusura import (
     LARGHEZZA_DEFAULT,
     RIGHE_NOTE_MAX,
+    SENZA_METODO,
     DatiPeriodo,
     costruisci_layout_stampa,
     criteri_disponibili,
     fetch_dati_periodo,
     fetch_riepilogo_serate,
+    prezzo_coperto_unitario,
 )
 from configurazione import Config
 from database import DB
@@ -839,14 +841,21 @@ class App(ctk.CTk):
                      font=mono, text_color=PALETTE["paper"],
                      anchor="w").pack(fill="x", padx=6)
         if d.coperti:
-            unitario = (d.importo_coperti / d.coperti) if d.coperti else 0.0
+            unitario = prezzo_coperto_unitario(d.coperti, d.importo_coperti)
+            etichetta = (f"COPERTI {d.coperti} x {unitario:.2f}"
+                         if unitario is not None else f"COPERTI {d.coperti}")
             ctk.CTkLabel(
                 self.container_distinta,
-                text=f"{f'COPERTI {d.coperti} x {unitario:.2f}':<24}"
-                     f"{d.importo_coperti:>9.2f}",
+                text=f"{etichetta:<24}{d.importo_coperti:>9.2f}",
                 font=mono, text_color=PALETTE["blue"],
                 anchor="w").pack(fill="x", padx=6)
-        residuo = d.totale - (totale_distinta + d.importo_coperti)
+        if abs(d.cauzioni) > 0.005:
+            ctk.CTkLabel(
+                self.container_distinta,
+                text=f"{'CAUZIONI/DEPOSITI':<24}{d.cauzioni:>9.2f}",
+                font=mono, text_color=PALETTE["blue"],
+                anchor="w").pack(fill="x", padx=6)
+        residuo = d.totale - (totale_distinta + d.importo_coperti + d.cauzioni)
         if abs(residuo) > 0.005:
             ctk.CTkLabel(
                 self.container_distinta,
@@ -867,7 +876,9 @@ class App(ctk.CTk):
                 ctk.CTkLabel(
                     self.container_distinta,
                     text=f"{nome[:24]:<24}{importo:>9.2f}",
-                    font=mono11, text_color=PALETTE["paper"],
+                    font=mono11,
+                    text_color=PALETTE["amber"] if nome == SENZA_METODO
+                    else PALETTE["paper"],
                     anchor="w").pack(fill="x", padx=6)
 
         if d.ordini_omaggio:

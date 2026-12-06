@@ -18,7 +18,11 @@ SENZA metodo escono in una riga propria '(senza metodo)' invece di gonfiare i
 Contanti.
 
 Coperti: somma della colonna coperti sugli ordini non omaggio; l'importo viene
-dalla configurazione se il gestionale non lo salva nell'ordine.
+dal database se il gestionale lo salva, altrimenti dall'importo unitario
+configurato. Il prezzo unitario viene mostrato solo se coerente al centesimo
+(importo == coperti x prezzo): quando alcuni ordini hanno un coperto diverso
+o un extra, la riga mostra conteggio e totale senza inventare un unitario.
+
 Cauzioni: se il gestionale le salva in una colonna dedicata, escono come riga
 propria della riconciliazione.
 
@@ -91,6 +95,20 @@ class DatiPeriodo:
     cauzioni: float = 0.0
     ordini_omaggio: int = 0
     pagamenti: list = field(default_factory=list)
+
+
+def prezzo_coperto_unitario(coperti: int, importo: float):
+    """Prezzo unitario del coperto, solo se coerente al centesimo.
+
+    Ritorna None quando l'importo letto dal database non si ottiene da un
+    prezzo unico per tutti i coperti (ordini con coperto diverso, extra o
+    arrotondamenti): in quel caso mostrare un unitario calcolato per divisione
+    sarebbe stampare un numero inventato, come quel 'x 1.01' visto a schermo.
+    """
+    if not coperti:
+        return None
+    unitario = round(importo / coperti, 2)
+    return unitario if abs(unitario * coperti - importo) < 0.005 else None
 
 
 def _chiave_data(db: DB, per_giorno: bool):
@@ -469,6 +487,14 @@ def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
                 "ATTENZIONE: ci sono coperti ma l'importo unitario e' 0: "
                 "imposta 'Importo coperto' nella scheda Configurazione",
             )
+    if coperti and prezzo_coperto_unitario(coperti, importo_coperti) is None:
+        _segnala_una_volta(
+            "coperto_misto",
+            f"ATTENZIONE: importo coperti EUR {importo_coperti:.2f} non coerente "
+            f"con {coperti} coperti a prezzo unico: alcuni ordini hanno un "
+            f"coperto diverso o un extra incluso; a schermo e in stampa "
+            f"comparira' il solo totale, senza prezzo unitario inventato",
+        )
     return DatiPeriodo(
         totale=fetch_totale_periodo(db, pattern, per_giorno),
         articoli=fetch_articoli_venduti(db, pattern, per_giorno),
@@ -572,8 +598,10 @@ def costruisci_layout_stampa(
     out.append(linea_trattini)
     out.append(riga("TOTALE DISTINTA", pezzi, totale_distinta))
     if coperti:
-        unitario = (importo_coperti / coperti) if coperti else 0.0
-        out.append(riga(f"COPERTI {coperti} x {unitario:.2f}", None, importo_coperti))
+        unitario = prezzo_coperto_unitario(coperti, importo_coperti)
+        etichetta = (f"COPERTI {coperti} x {unitario:.2f}" if unitario is not None
+                     else f"COPERTI {coperti}")
+        out.append(riga(etichetta, None, importo_coperti))
     if abs(cauzioni) > 0.005:
         out.append(riga("CAUZIONI/DEPOSITI", None, cauzioni))
     residuo = totale - (totale_distinta + importo_coperti + cauzioni)
