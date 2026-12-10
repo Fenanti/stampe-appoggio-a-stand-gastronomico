@@ -609,6 +609,20 @@ def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
         )
 
     ordini_asporto, importo_asporto = fetch_asporto_periodo(db, pattern, per_giorno)
+    # Se il gestionale non ha proprio la colonna dell'importo asporto, il
+    # fallback configurato da' almeno un ordine di grandezza. E' una stima,
+    # non un dato letto: per questo finisce nel diario una volta sola.
+    if (ordini_asporto and abs(importo_asporto) < 0.005
+            and _colonna_ordini(db, COLONNE_ASPORTO_IMP) is None
+            and prezzo_asporto > 0):
+        importo_asporto = round(ordini_asporto * prezzo_asporto, 2)
+        _segnala_una_volta(
+            "asporto_stimato",
+            f"Nessuna colonna importo asporto in 'ordini': importo stimato come "
+            f"{ordini_asporto} ordini x EUR {prezzo_asporto:.2f} (fallback "
+            f"configurato), non e' un dato letto dal gestionale",
+        )
+
     ordini_asp_om, importo_asp_om = fetch_asporto_omaggi_periodo(
         db, pattern, per_giorno)
 
