@@ -92,6 +92,7 @@ class DatiPeriodo:
     omaggi: list = field(default_factory=list)
     coperti: int = 0
     importo_coperti: float = 0.0
+    coperti_omaggio: int = 0
     ordini_asporto: int = 0
     importo_asporto: float = 0.0
     ordini_asporto_omaggi: int = 0
@@ -282,10 +283,12 @@ def fetch_totale_periodo(db: DB, pattern: str = "",
 
 
 def fetch_coperti_periodo(db: DB, pattern: str = "", per_giorno: bool = True):
-    """(coperti paganti, importo coperti dal DB o None, ordini omaggio).
+    """(coperti paganti, importo coperti dal DB o None, ordini omaggio, coperti omaggio).
 
-    L'importo viene sommato solo sugli ordini con coperti > 0: un ordine con
-    coperti = 0 ma totale_coperto > 0 e' un'anomalia del gestionale e non entra.
+    L'importo viene sommato solo sugli ordini paganti con coperti > 0: un ordine
+    con coperti = 0 ma totale_coperto > 0 e' un'anomalia e non entra. I coperti
+    degli ordini omaggio vengono contati a parte: sono gratuiti, e il gestionale
+    li include nel suo 'Totale Coperti', quindi vanno mostrati negli omaggi.
     """
     chiave, sorgente = _chiave_data(db, per_giorno)
     omaggio = cond_omaggio(db)
@@ -310,17 +313,19 @@ def fetch_coperti_periodo(db: DB, pattern: str = "", per_giorno: bool = True):
         righe = db.query(
             f"SELECT SUM(CASE WHEN {omaggio} THEN 0 ELSE {expr_num} END) AS coperti, "
             f"SUM(CASE WHEN {omaggio} THEN 0 ELSE {expr_imp} END) AS importo, "
-            f"SUM(CASE WHEN {omaggio} THEN 1 ELSE 0 END) AS omaggi "
+            f"SUM(CASE WHEN {omaggio} THEN 1 ELSE 0 END) AS omaggi, "
+            f"SUM(CASE WHEN {omaggio} THEN {expr_num} ELSE 0 END) AS coperti_omaggio "
             f"FROM ordini o WHERE {chiave} LIKE ?", (like_pattern,))
         if not righe:
-            return 0, None, 0
+            return 0, None, 0, 0
         importo = righe[0]["importo"]
         return (int(righe[0]["coperti"] or 0),
                 float(importo) if importo is not None else None,
-                int(righe[0]["omaggi"] or 0))
+                int(righe[0]["omaggi"] or 0),
+                int(righe[0]["coperti_omaggio"] or 0))
     except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
         log(f"Errore coperti periodo ({sorgente}, {pattern}): {err}")
-        return 0, None, 0
+        return 0, None, 0, 0
 
 
 def fetch_asporto_periodo(db: DB, pattern: str = "",
@@ -587,7 +592,7 @@ def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
     prezzo_coperto = prezzo_coperto_db if prezzo_coperto_db > 0 else importo_coperto_cfg
     prezzo_asporto = prezzo_asporto_db if prezzo_asporto_db > 0 else importo_asporto_cfg
 
-    coperti, importo_da_db, ordini_omaggio = fetch_coperti_periodo(
+    coperti, importo_da_db, ordini_omaggio, coperti_omaggio = fetch_coperti_periodo(
         db, pattern, per_giorno)
     if importo_da_db is not None:
         importo_coperti = round(importo_da_db, 2)
@@ -632,6 +637,7 @@ def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
         omaggi=fetch_articoli_venduti(db, pattern, per_giorno, omaggi=True),
         coperti=coperti,
         importo_coperti=importo_coperti,
+        coperti_omaggio=coperti_omaggio,
         ordini_asporto=ordini_asporto,
         importo_asporto=round(importo_asporto, 2),
         ordini_asporto_omaggi=ordini_asp_om,
@@ -659,6 +665,7 @@ def costruisci_layout_stampa(
     ordini_omaggio: int = 0,
     pagamenti: list | None = None,
     note_personalizzate: str = "",
+    coperti_omaggio: int = 0,
 ) -> str:
     """Testo per termica, tre colonne fisse: DESCRIZIONE | QTA | TOTALE."""
     larghezza = max(24, int(larghezza))
@@ -776,6 +783,8 @@ def costruisci_layout_stampa(
                             articolo.quantita_totale, articolo.totale))
         if ordini_asporto_omaggi or abs(importo_asporto_omaggi) > 0.005:
             out.append(riga_asporto(ordini_asporto_omaggi, importo_asporto_omaggi))
+        if coperti_omaggio:
+            out.append(riga(f"COPERTI {coperti_omaggio} x 0.00", None, 0.0))
 
     out += [linea_piena, centra("Grazie e buona serata!")]
 

@@ -916,10 +916,14 @@ class App(ctk.CTk):
                     anchor="w").pack(fill="x", padx=6)
 
         if d.ordini_omaggio:
-            testo = f"Ordini omaggio esclusi: {d.ordini_omaggio}"
+            extra = []
             if d.ordini_asporto_omaggi:
-                testo += (f" (di cui {d.ordini_asporto_omaggi} da asporto, "
-                          f"gratuiti)")
+                extra.append(f"{d.ordini_asporto_omaggi} da asporto")
+            if d.coperti_omaggio:
+                extra.append(f"{d.coperti_omaggio} coperti")
+            testo = f"Ordini omaggio esclusi: {d.ordini_omaggio}"
+            if extra:
+                testo += " (" + ", ".join(extra) + ", gratuiti)"
             ctk.CTkLabel(
                 self.container_distinta,
                 text=testo,
@@ -949,11 +953,12 @@ class App(ctk.CTk):
             layout = costruisci_layout_stampa(
                 pattern, dati.totale, dati.articoli, titolo=titolo,
                 coperti=dati.coperti, importo_coperti=dati.importo_coperti,
+                coperti_omaggio=dati.coperti_omaggio,
                 ordini_asporto=dati.ordini_asporto,
                 importo_asporto=dati.importo_asporto,
-                ordini_asporto_omaggi=getattr(dati, "ordini_asporto_omaggi", 0),
-                importo_asporto_omaggi=getattr(dati, "importo_asporto_omaggi", 0.0),
-                cauzioni=getattr(dati, "cauzioni", 0.0),
+                ordini_asporto_omaggi=dati.ordini_asporto_omaggi,
+                importo_asporto_omaggi=dati.importo_asporto_omaggi,
+                cauzioni=dati.cauzioni,
                 omaggi=dati.omaggi, ordini_omaggio=dati.ordini_omaggio,
                 pagamenti=dati.pagamenti,
                 note_personalizzate=self.cfg.note_stampa)
