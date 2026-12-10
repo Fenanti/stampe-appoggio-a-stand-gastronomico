@@ -1,36 +1,32 @@
-"""Riepilogo chiusura: totali incasso, coperti, cauzioni, pagamenti, omaggi.
+"""Riepilogo chiusura: incasso, coperti, asporto, cauzioni, pagamenti, omaggi.
 
 Due criteri di raggruppamento, selezionabili dall'interfaccia:
   - Giorno: la data reale dell'ordine (colonna data).
   - Serata: la sessione di cassa del gestionale (colonna serata).
 
-Incasso: in questo gestionale 'totalePagato' contiene la banconota
-consegnata, non il conto: il vero incassato e' totalePagato MENO il resto
-(colonna 'resto'). Tutte le somme monetarie (riepilogo giorni, totale
-periodo, ripartizione pagamenti) usano l'espressione netta, cosi' i totali
-coincidono con quelli del gestionale al centesimo.
+Incasso: in questo gestionale 'totalePagato' contiene la banconota consegnata,
+non il conto: il vero incassato e' totalePagato MENO il resto (colonna 'resto').
+Tutte le somme monetarie usano l'espressione netta, cosi' i totali coincidono
+con quelli del gestionale al centesimo.
 
-Prezzi: la distinta usa il prezzo REALE dell'ordine, letto dal dettaglio della
-riga, mai 'quantita' x prezzo di listino corrente'.
+Prezzi unitari: coperto e asporto vengono letti dalla tabella 'configurazione'
+del gestionale; se assenti si usano i valori di fallback della configurazione
+locale. Il prezzo unitario viene mostrato solo se coerente al centesimo.
 
-Pagamenti: ogni ordine concorre con il metodo realmente registrato; gli ordini
-SENZA metodo escono in una riga propria '(senza metodo)' invece di gonfiare i
-Contanti.
+Coperti: importo dalla colonna totale_coperto sugli ordini con coperti > 0
+(gli ordini con coperti = 0 ma totale_coperto > 0 sono anomalie e non entrano).
 
-Coperti: somma della colonna coperti sugli ordini non omaggio; l'importo viene
-dal database se il gestionale lo salva, altrimenti dall'importo unitario
-configurato. Il prezzo unitario viene mostrato solo se coerente al centesimo
-(importo == coperti x prezzo): quando alcuni ordini hanno un coperto diverso
-o un extra, la riga mostra conteggio e totale senza inventare un unitario.
+Asporto: i CONTEGGI si leggono dalla bandiera del gestionale (colonna
+'esportazione', o equivalente), gli IMPORTI dalla colonna totale_asporto.
+Gli asporti in omaggio hanno importo azzerato ma restano segnati: contarli
+sull'importo li farebbe sparire, come succedeva prima.
 
-Cauzioni: se il gestionale le salva in una colonna dedicata, escono come riga
-propria della riconciliazione.
+Riconciliazione: distinta + coperti + asporto + cauzioni = incasso; lo scarto
+residuo, se resta, e' quello vero (sconti/rettifiche/arrotondamenti).
 
-Riconciliazione: distinta + coperti + cauzioni = incasso; lo scarto residuo,
-se resta, e' quello vero (sconti/rettifiche/arrotondamenti).
-
-Menu omaggio: esclusi da incasso, distinta e coperti (come nei totali di GSG);
-compaiono in una sezione a parte con il totale del singolo articolo.
+Menu omaggio: esclusi da incasso, distinta, coperti e asporto paganti; in stampa
+compaiono in una sezione a parte con il totale del singolo articolo e la
+propria riga asporto (importo 0.00 se gratuito).
 
 Layout di stampa a tre colonne fisse: 42 su carta 80 mm, 32 su carta 58 mm.
 """
@@ -48,6 +44,10 @@ COLONNE_OMAGGIO = ("menu_omaggio", "omaggio", "menuomaggio", "persona_menu_omagg
 COLONNE_COPERTI_NUM = ("coperti",)
 COLONNE_COPERTI_IMP = ("totale_coperto", "totalecoperto", "importo_coperto",
                        "totale_coperti")
+COLONNE_ASPORTO_IMP = ("totale_asporto", "totaleasporto", "importo_asporto",
+                       "asporto")
+COLONNE_FLAG_ASPORTO = ("esportazione", "asporto", "da_asporto",
+                        "flag_asporto", "is_asporto")
 COLONNE_CAUZIONI = ("cauzione", "cauzioni", "totale_cauzione", "totali_cauzioni",
                     "totale_cauzione_euro", "deposito", "depositi",
                     "totale_deposito", "cauzioni_totale")
@@ -92,23 +92,29 @@ class DatiPeriodo:
     omaggi: list = field(default_factory=list)
     coperti: int = 0
     importo_coperti: float = 0.0
+    ordini_asporto: int = 0
+    importo_asporto: float = 0.0
+    ordini_asporto_omaggi: int = 0
+    importo_asporto_omaggi: float = 0.0
     cauzioni: float = 0.0
     ordini_omaggio: int = 0
     pagamenti: list = field(default_factory=list)
 
 
 def prezzo_coperto_unitario(coperti: int, importo: float):
-    """Prezzo unitario del coperto, solo se coerente al centesimo.
-
-    Ritorna None quando l'importo letto dal database non si ottiene da un
-    prezzo unico per tutti i coperti (ordini con coperto diverso, extra o
-    arrotondamenti): in quel caso mostrare un unitario calcolato per divisione
-    sarebbe stampare un numero inventato, come quel 'x 1.01' visto a schermo.
-    """
+    """Prezzo unitario del coperto, solo se coerente al centesimo."""
     if not coperti:
         return None
     unitario = round(importo / coperti, 2)
     return unitario if abs(unitario * coperti - importo) < 0.005 else None
+
+
+def prezzo_asporto_unitario(ordini: int, importo: float):
+    """Prezzo unitario dell'asporto, solo se coerente al centesimo."""
+    if not ordini:
+        return None
+    unitario = round(importo / ordini, 2)
+    return unitario if abs(unitario * ordini - importo) < 0.005 else None
 
 
 def _chiave_data(db: DB, per_giorno: bool):
@@ -126,12 +132,20 @@ def _colonna_ordini(db: DB, candidati):
     return None
 
 
-def _expr_pagato(db: DB, alias: str = "o") -> str:
-    """Importo realmente incassato: totalePagato al netto del resto.
+def _expr_flag_asporto(db: DB, alias: str = "o"):
+    """Bandiera 'ordine da asporto' del gestionale, se esiste.
 
-    Se la colonna 'resto' non esiste (impianti che registrano gia' il netto)
-    l'espressione degenera nel solo totalePagato, senza cambiare comportamento.
+    Gli asporti in omaggio hanno importo azzerato ma restano segnati come
+    asporto: contarli sull'importo li farebbe sparire dai totali.
     """
+    col = _colonna_ordini(db, COLONNE_FLAG_ASPORTO)
+    if col is None:
+        return None
+    return f"(COALESCE(CAST({alias}.{col} AS INTEGER), 0) <> 0)"
+
+
+def _expr_pagato(db: DB, alias: str = "o") -> str:
+    """Importo realmente incassato: totalePagato al netto del resto."""
     reali = db.colonne_reali("ordini")
     pagato = db.quot(reali.get("totalepagato", "totalePagato"))
     if "resto" not in reali:
@@ -143,7 +157,7 @@ def _expr_pagato(db: DB, alias: str = "o") -> str:
         "gestionale",
     )
     resto = db.quot(reali["resto"])
-    return (f"COALESCE({alias}.{pagato}, 0) - COALESCE({alias}.{resto}, 0)")
+    return f"COALESCE({alias}.{pagato}, 0) - COALESCE({alias}.{resto}, 0)"
 
 
 def cond_omaggio(db: DB, alias: str = "o") -> str:
@@ -169,6 +183,31 @@ def _prezzo_unitario_riga(db: DB):
         if nome in reali:
             return f"r.{db.quot(reali[nome])}"
     return None
+
+
+def fetch_prezzi_unitari(db: DB) -> tuple:
+    """(prezzo coperto, prezzo asporto) dalla tabella configurazione del gestionale."""
+    try:
+        reali = db.colonne_reali("configurazione")
+        if not reali:
+            return 0.0, 0.0
+        col_coperto = next((db.quot(reali[n]) for n in
+                            ("coperto", "importo_coperto", "prezzo_coperto")
+                            if n in reali), None)
+        col_asporto = next((db.quot(reali[n]) for n in
+                            ("asporto", "importo_asporto", "prezzo_asporto")
+                            if n in reali), None)
+        parti = [f"COALESCE({col_coperto}, 0) AS coperto" if col_coperto
+                 else "0 AS coperto",
+                 f"COALESCE({col_asporto}, 0) AS asporto" if col_asporto
+                 else "0 AS asporto"]
+        righe = db.query(f"SELECT {', '.join(parti)} FROM configurazione LIMIT 1")
+        if not righe:
+            return 0.0, 0.0
+        return (float(righe[0]["coperto"] or 0), float(righe[0]["asporto"] or 0))
+    except Exception as err:  # noqa: BLE001 - si usa il fallback locale
+        log(f"Lettura prezzi unitari da configurazione non riuscita: {err}")
+        return 0.0, 0.0
 
 
 def _tabella_pagamenti(db: DB):
@@ -243,7 +282,11 @@ def fetch_totale_periodo(db: DB, pattern: str = "",
 
 
 def fetch_coperti_periodo(db: DB, pattern: str = "", per_giorno: bool = True):
-    """(coperti paganti, importo coperti letto dal DB o None, ordini omaggio)."""
+    """(coperti paganti, importo coperti dal DB o None, ordini omaggio).
+
+    L'importo viene sommato solo sugli ordini con coperti > 0: un ordine con
+    coperti = 0 ma totale_coperto > 0 e' un'anomalia del gestionale e non entra.
+    """
     chiave, sorgente = _chiave_data(db, per_giorno)
     omaggio = cond_omaggio(db)
     like_pattern = f"{pattern}%" if pattern else "%"
@@ -257,7 +300,11 @@ def fetch_coperti_periodo(db: DB, pattern: str = "", per_giorno: bool = True):
         expr_num = "0"
     else:
         expr_num = f"COALESCE(o.{col_num}, 0)"
-    expr_imp = f"COALESCE(o.{col_imp}, 0)" if col_imp else "NULL"
+    if col_imp:
+        expr_imp = (f"CASE WHEN {expr_num} > 0 THEN COALESCE(o.{col_imp}, 0) "
+                    f"ELSE 0 END")
+    else:
+        expr_imp = "NULL"
 
     try:
         righe = db.query(
@@ -276,9 +323,73 @@ def fetch_coperti_periodo(db: DB, pattern: str = "", per_giorno: bool = True):
         return 0, None, 0
 
 
+def fetch_asporto_periodo(db: DB, pattern: str = "",
+                          per_giorno: bool = True) -> tuple:
+    """(ordini asporto paganti, importo asporto); (0, 0.0) se non rilevabile.
+
+    Il conteggio usa la bandiera del gestionale quando esiste, cosi' un
+    asporto con importo azzerato non sparisce; l'importo viene sempre dalla
+    colonna totale_asporto sugli ordini non omaggio.
+    """
+    col_imp = _colonna_ordini(db, COLONNE_ASPORTO_IMP)
+    flag = _expr_flag_asporto(db)
+    if col_imp is None and flag is None:
+        return 0, 0.0
+    chiave, sorgente = _chiave_data(db, per_giorno)
+    omaggio = cond_omaggio(db)
+    like_pattern = f"{pattern}%" if pattern else "%"
+    expr_importo = f"COALESCE(o.{col_imp}, 0)" if col_imp else "0"
+    if flag is not None:
+        expr_conteggio = f"CASE WHEN {flag} AND NOT {omaggio} THEN 1 ELSE 0 END"
+    else:
+        expr_conteggio = (f"CASE WHEN {omaggio} THEN 0 ELSE CASE WHEN "
+                          f"{expr_importo} > 0 THEN 1 ELSE 0 END END")
+    try:
+        righe = db.query(
+            f"SELECT SUM({expr_conteggio}) AS ordini, "
+            f"SUM(CASE WHEN {omaggio} THEN 0 ELSE {expr_importo} END) AS asporto "
+            f"FROM ordini o WHERE {chiave} LIKE ?", (like_pattern,))
+        if not righe:
+            return 0, 0.0
+        return int(righe[0]["ordini"] or 0), float(righe[0]["asporto"] or 0)
+    except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
+        log(f"Errore asporto periodo ({sorgente}, {pattern}): {err}")
+        return 0, 0.0
+
+
+def fetch_asporto_omaggi_periodo(db: DB, pattern: str = "",
+                                 per_giorno: bool = True) -> tuple:
+    """(ordini omaggio da asporto, importo asporto omaggi, di norma 0).
+
+    Senza bandiera asporto nel database non c'e' modo di distinguere un
+    omaggio da asporto da uno consumato al tavolo: in quel caso si ritorna
+    (0, 0.0) e la riga semplicemente non compare.
+    """
+    col_imp = _colonna_ordini(db, COLONNE_ASPORTO_IMP)
+    flag = _expr_flag_asporto(db)
+    if flag is None:
+        return 0, 0.0
+    chiave, sorgente = _chiave_data(db, per_giorno)
+    omaggio = cond_omaggio(db)
+    like_pattern = f"{pattern}%" if pattern else "%"
+    expr_importo = f"COALESCE(o.{col_imp}, 0)" if col_imp else "0"
+    try:
+        righe = db.query(
+            f"SELECT SUM(CASE WHEN {flag} AND {omaggio} THEN 1 ELSE 0 END) AS ordini, "
+            f"SUM(CASE WHEN {omaggio} THEN {expr_importo} ELSE 0 END) "
+            f"AS asporto_omaggi "
+            f"FROM ordini o WHERE {chiave} LIKE ?", (like_pattern,))
+        if not righe:
+            return 0, 0.0
+        return (int(righe[0]["ordini"] or 0),
+                float(righe[0]["asporto_omaggi"] or 0))
+    except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
+        log(f"Errore asporto omaggi periodo ({sorgente}, {pattern}): {err}")
+        return 0, 0.0
+
+
 def fetch_cauzioni_periodo(db: DB, pattern: str = "",
                            per_giorno: bool = True) -> float:
-    """Somma delle cauzioni/depositi del periodo; 0 se la colonna non esiste."""
     col = _colonna_ordini(db, COLONNE_CAUZIONI)
     if col is None:
         return 0.0
@@ -297,11 +408,7 @@ def fetch_cauzioni_periodo(db: DB, pattern: str = "",
 
 def fetch_pagamenti_periodo(db: DB, pattern: str = "",
                             per_giorno: bool = True) -> list:
-    """[(metodo, totale netto)] per gli ordini paganti.
-
-    Gli importi sono al netto del resto, altrimenti il secchio CONTANTI
-    conterrebbe anche le banconote tornate indietro al cliente.
-    """
+    """[(metodo, totale netto)] per gli ordini paganti, al netto del resto."""
     reali = db.colonne_reali("ordini")
     col_pag = next((reali[c] for c in COLONNE_PAGAMENTO_ORDINE if c in reali), None)
     if col_pag is None:
@@ -321,8 +428,7 @@ def fetch_pagamenti_periodo(db: DB, pattern: str = "",
         righe = db.query(
             f"SELECT COALESCE(TRIM(o.{db.quot(col_pag)}), '') AS metodo, "
             f"SUM(CASE WHEN {omaggio} THEN 0 ELSE {netto} END) AS totale "
-            f"FROM ordini o WHERE {chiave} LIKE ? "
-            f"GROUP BY 1",
+            f"FROM ordini o WHERE {chiave} LIKE ? GROUP BY 1",
             (like_pattern,))
     except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
         log(f"Errore totali per pagamento ({sorgente}, {pattern}): {err}")
@@ -474,33 +580,48 @@ def fetch_articoli_venduti(db: DB, pattern: str = "", per_giorno: bool = True,
 
 
 def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
-                       importo_coperto: float = 0.0) -> DatiPeriodo:
+                       importo_coperto_cfg: float = 0.0,
+                       importo_asporto_cfg: float = 0.0) -> DatiPeriodo:
+    """Raccoglie tutto cio' che serve a schermo e in stampa, in un colpo solo."""
+    prezzo_coperto_db, prezzo_asporto_db = fetch_prezzi_unitari(db)
+    prezzo_coperto = prezzo_coperto_db if prezzo_coperto_db > 0 else importo_coperto_cfg
+    prezzo_asporto = prezzo_asporto_db if prezzo_asporto_db > 0 else importo_asporto_cfg
+
     coperti, importo_da_db, ordini_omaggio = fetch_coperti_periodo(
         db, pattern, per_giorno)
     if importo_da_db is not None:
         importo_coperti = round(importo_da_db, 2)
     else:
-        importo_coperti = round(coperti * float(importo_coperto or 0), 2)
-        if coperti and not importo_coperto:
+        importo_coperti = round(coperti * float(prezzo_coperto or 0), 2)
+        if coperti and not prezzo_coperto:
             _segnala_una_volta(
                 "coperto_zero",
-                "ATTENZIONE: ci sono coperti ma l'importo unitario e' 0: "
-                "imposta 'Importo coperto' nella scheda Configurazione",
+                "ATTENZIONE: ci sono coperti ma il prezzo unitario e' 0: "
+                "controlla la tabella configurazione del gestionale o "
+                "'Importo coperto' nella scheda Configurazione",
             )
     if coperti and prezzo_coperto_unitario(coperti, importo_coperti) is None:
         _segnala_una_volta(
             "coperto_misto",
             f"ATTENZIONE: importo coperti EUR {importo_coperti:.2f} non coerente "
             f"con {coperti} coperti a prezzo unico: alcuni ordini hanno un "
-            f"coperto diverso o un extra incluso; a schermo e in stampa "
-            f"comparira' il solo totale, senza prezzo unitario inventato",
+            f"coperto diverso o un extra incluso",
         )
+
+    ordini_asporto, importo_asporto = fetch_asporto_periodo(db, pattern, per_giorno)
+    ordini_asp_om, importo_asp_om = fetch_asporto_omaggi_periodo(
+        db, pattern, per_giorno)
+
     return DatiPeriodo(
         totale=fetch_totale_periodo(db, pattern, per_giorno),
         articoli=fetch_articoli_venduti(db, pattern, per_giorno),
         omaggi=fetch_articoli_venduti(db, pattern, per_giorno, omaggi=True),
         coperti=coperti,
         importo_coperti=importo_coperti,
+        ordini_asporto=ordini_asporto,
+        importo_asporto=round(importo_asporto, 2),
+        ordini_asporto_omaggi=ordini_asp_om,
+        importo_asporto_omaggi=round(importo_asp_om, 2),
         cauzioni=round(fetch_cauzioni_periodo(db, pattern, per_giorno), 2),
         ordini_omaggio=ordini_omaggio,
         pagamenti=fetch_pagamenti_periodo(db, pattern, per_giorno),
@@ -515,6 +636,10 @@ def costruisci_layout_stampa(
     titolo: str = "TOTALI SERATA",
     coperti: int = 0,
     importo_coperti: float = 0.0,
+    ordini_asporto: int = 0,
+    importo_asporto: float = 0.0,
+    ordini_asporto_omaggi: int = 0,
+    importo_asporto_omaggi: float = 0.0,
     cauzioni: float = 0.0,
     omaggi: list[ArticoloVenduto] | None = None,
     ordini_omaggio: int = 0,
@@ -548,6 +673,13 @@ def costruisci_layout_stampa(
             f"{campo_qta:>{qta_w}} "
             f"{campo_imp:>{imp_w}}"
         )
+
+    def riga_asporto(ordini: int, importo: float) -> str:
+        """Riga ASPORTO con quantita' x prezzo, come i coperti."""
+        unitario = prezzo_asporto_unitario(ordini, importo)
+        etichetta = (f"ASPORTO {ordini} x {unitario:.2f}" if unitario is not None
+                     else f"ASPORTO {ordini}")
+        return riga(etichetta, None, importo)
 
     intestazione = (
         f"{'DESCRIZIONE':<{desc_w}} "
@@ -602,9 +734,11 @@ def costruisci_layout_stampa(
         etichetta = (f"COPERTI {coperti} x {unitario:.2f}" if unitario is not None
                      else f"COPERTI {coperti}")
         out.append(riga(etichetta, None, importo_coperti))
+    if ordini_asporto or abs(importo_asporto) > 0.005:
+        out.append(riga_asporto(ordini_asporto, importo_asporto))
     if abs(cauzioni) > 0.005:
         out.append(riga("CAUZIONI/DEPOSITI", None, cauzioni))
-    residuo = totale - (totale_distinta + importo_coperti + cauzioni)
+    residuo = totale - (totale_distinta + importo_coperti + importo_asporto + cauzioni)
     if abs(residuo) > 0.005:
         out.append(riga("Sconti/rettifiche", None, residuo))
     out.append(linea_piena)
@@ -615,15 +749,19 @@ def costruisci_layout_stampa(
         for nome, importo in pagamenti:
             out.append(riga(nome, None, importo))
 
-    if omaggi:
+    # Sezione omaggi: compare anche se l'ordine omaggio contiene solo asporto
+    # e nessun articolo, altrimenti la riga asporto degli omaggi sparirebbe.
+    if omaggi or ordini_asporto_omaggi or abs(importo_asporto_omaggi) > 0.005:
         out += [
             linea_trattini,
             centra(f"OMAGGI - {ordini_omaggio} ordini (non incassati)"),
             linea_trattini,
         ]
-        for articolo in omaggi:
+        for articolo in (omaggi or []):
             out.append(riga(articolo.descrizione,
                             articolo.quantita_totale, articolo.totale))
+        if ordini_asporto_omaggi or abs(importo_asporto_omaggi) > 0.005:
+            out.append(riga_asporto(ordini_asporto_omaggi, importo_asporto_omaggi))
 
     out += [linea_piena, centra("Grazie e buona serata!")]
 

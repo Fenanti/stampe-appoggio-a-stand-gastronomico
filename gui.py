@@ -4,9 +4,16 @@ Interfaccia grafica del Talloncini Daemon (CustomTkinter).
 Schede: Ristampa · Chiusura · Articoli · Configurazione · Personalizzazione ·
 Manutenzione. Il riferimento temporale e' sempre il giorno reale dell'ordine.
 
-La scheda Manutenzione raccoglie le operazioni non reversibili: svuota gli
-ordini sospesi e, con doppia conferma, pulisce tutti i movimenti del database
-creando prima, su SQLite, un backup automatico coerente in C:\\sagra.
+La chiusura usa fetch_dati_periodo: incasso al netto del resto, coperti,
+asporto (quantita' x prezzo), cauzioni, omaggi e pagamenti arrivano in una
+chiamata sola; a schermo compare la stessa riconciliazione dello scontrino.
+I prezzi unitari di coperto e asporto vengono letti dalla tabella
+'configurazione' del gestionale; i campi locali sono solo un fallback.
+
+Fluidita': card costruite a lotti e ricolorate solo quando cambia la
+selezione; checkbox create all'apertura della scheda, a lotti; distinta
+disegnata con una label per categoria invece di una per riga; font
+condivisi; hover e barra di stato ridisegnano solo se il valore cambia.
 """
 import threading
 import time
@@ -25,6 +32,7 @@ from chiusura import (
     criteri_disponibili,
     fetch_dati_periodo,
     fetch_riepilogo_serate,
+    prezzo_asporto_unitario,
     prezzo_coperto_unitario,
 )
 from configurazione import Config
@@ -107,17 +115,23 @@ class App(ctk.CTk):
 
     # ============================== util ==============================
     def _f(self, chiave, **kw):
+        """Font condivisi: crearne uno per widget costa piu' del disegno."""
         if chiave not in self._fonts:
             self._fonts[chiave] = ctk.CTkFont(**kw)
         return self._fonts[chiave]
 
     def _chip(self, parent, colore, larghezza=4, altezza=16):
+        """Tacca colorata: sostituisce le emoji, che molti font non hanno."""
         return ctk.CTkFrame(parent, fg_color=colore, corner_radius=2,
                             width=larghezza, height=altezza)
 
     @property
     def _importo_coperto_cfg(self) -> float:
         return float(getattr(self.cfg, "importo_coperto", 0.0) or 0.0)
+
+    @property
+    def _importo_asporto_cfg(self) -> float:
+        return float(getattr(self.cfg, "importo_asporto", 0.0) or 0.0)
 
     def apri_wiki(self, *_):
         if self._wiki is not None and self._wiki.winfo_exists():
@@ -272,6 +286,7 @@ class App(ctk.CTk):
         self._carica_ordini_recenti()
 
     def _carica_ordini_recenti(self, *_):
+        """Legge gli ultimi ordini in un thread: la scheda non si blocca mai."""
         if self._ordini_in_corso:
             return
         self._ordini_in_corso = True
@@ -291,7 +306,7 @@ class App(ctk.CTk):
             righe = self.db.query(
                 f"SELECT {', '.join(campi)} FROM ordini o "
                 f"ORDER BY o.{ordine_id} DESC LIMIT {ORDINI_RECENTI}")
-        except Exception as err:  # noqa: BLE001 - l'errore va mostrato
+        except Exception as err:  # noqa: BLE001 - l'errore va mostrato, non taciuto
             errore = str(err).strip().splitlines()[0] if str(err).strip() else repr(err)
             log("Lettura ultimi ordini non riuscita:")
             log(traceback.format_exc())
@@ -608,8 +623,10 @@ class App(ctk.CTk):
 
     def _carica_dati_thread(self, pattern, token, per_giorno):
         try:
-            dati = fetch_dati_periodo(self.db, pattern, per_giorno,
-                                      self._importo_coperto_cfg)
+            dati = fetch_dati_periodo(
+                self.db, pattern, per_giorno,
+                importo_coperto_cfg=self._importo_coperto_cfg,
+                importo_asporto_cfg=self._importo_asporto_cfg)
         except Exception:  # noqa: BLE001 - la GUI non deve morire
             log(traceback.format_exc())
             return
@@ -648,6 +665,7 @@ class App(ctk.CTk):
         self._costruisci_card_lotto(self._card_gen)
 
     def _costruisci_card_lotto(self, gen):
+        """Un lotto per giro di event loop: la finestra resta reattiva."""
         if gen != self._card_gen:
             return
         self._card_job = None
@@ -742,6 +760,7 @@ class App(ctk.CTk):
             r["badge"].pack_forget()
 
     def _aggiorna_selezione_card(self):
+        """Ridisegna solo la card che si accende e quella che si spegne."""
         nuova = self._serata_attiva()
         if nuova == self._card_attiva:
             return
@@ -757,7 +776,9 @@ class App(ctk.CTk):
         d = self.dati_periodo
         firma = (tuple((a.descrizione, a.quantita_totale, round(a.totale, 2), a.categoria)
                        for a in d.articoli),
-                 d.coperti, round(d.importo_coperti, 2), round(d.totale, 2),
+                 d.coperti, round(d.importo_coperti, 2),
+                 d.ordini_asporto, round(d.importo_asporto, 2),
+                 round(d.cauzioni, 2), round(d.totale, 2),
                  d.ordini_omaggio, tuple(d.pagamenti))
         if firma == self._firma_distinta:
             return
@@ -774,6 +795,7 @@ class App(ctk.CTk):
                          wraplength=250, justify="left").pack(anchor="w", padx=6, pady=10)
 
     def _disegna_distinta(self):
+        """Una label per categoria, non una per riga: meno widget, stessa resa."""
         mono = self._f("mono12", family="Consolas", size=12)
         mono11 = self._f("mono11", family="Consolas", size=11)
         mono_tot = self._f("mono12b", family="Consolas", size=12, weight="bold")
@@ -849,13 +871,25 @@ class App(ctk.CTk):
                 text=f"{etichetta:<24}{d.importo_coperti:>9.2f}",
                 font=mono, text_color=PALETTE["blue"],
                 anchor="w").pack(fill="x", padx=6)
+        # La riga asporto compare anche se l'importo e' zero: conta la bandiera
+        # del gestionale, altrimenti gli asporti omaggio resterebbero invisibili.
+        if d.ordini_asporto or abs(d.importo_asporto) > 0.005:
+            unitario = prezzo_asporto_unitario(d.ordini_asporto, d.importo_asporto)
+            etichetta = (f"ASPORTO {d.ordini_asporto} x {unitario:.2f}"
+                         if unitario is not None else f"ASPORTO {d.ordini_asporto}")
+            ctk.CTkLabel(
+                self.container_distinta,
+                text=f"{etichetta:<24}{d.importo_asporto:>9.2f}",
+                font=mono, text_color=PALETTE["blue"],
+                anchor="w").pack(fill="x", padx=6)
         if abs(d.cauzioni) > 0.005:
             ctk.CTkLabel(
                 self.container_distinta,
                 text=f"{'CAUZIONI/DEPOSITI':<24}{d.cauzioni:>9.2f}",
                 font=mono, text_color=PALETTE["blue"],
                 anchor="w").pack(fill="x", padx=6)
-        residuo = d.totale - (totale_distinta + d.importo_coperti + d.cauzioni)
+        residuo = d.totale - (totale_distinta + d.importo_coperti
+                              + d.importo_asporto + d.cauzioni)
         if abs(residuo) > 0.005:
             ctk.CTkLabel(
                 self.container_distinta,
@@ -882,9 +916,13 @@ class App(ctk.CTk):
                     anchor="w").pack(fill="x", padx=6)
 
         if d.ordini_omaggio:
+            testo = f"Ordini omaggio esclusi: {d.ordini_omaggio}"
+            if d.ordini_asporto_omaggi:
+                testo += (f" (di cui {d.ordini_asporto_omaggi} da asporto, "
+                          f"gratuiti)")
             ctk.CTkLabel(
                 self.container_distinta,
-                text=f"Ordini omaggio esclusi: {d.ordini_omaggio}",
+                text=testo,
                 font=mono11, text_color=PALETTE["muted"],
                 anchor="w").pack(fill="x", padx=6, pady=(6, 8))
 
@@ -911,6 +949,11 @@ class App(ctk.CTk):
             layout = costruisci_layout_stampa(
                 pattern, dati.totale, dati.articoli, titolo=titolo,
                 coperti=dati.coperti, importo_coperti=dati.importo_coperti,
+                ordini_asporto=dati.ordini_asporto,
+                importo_asporto=dati.importo_asporto,
+                ordini_asporto_omaggi=getattr(dati, "ordini_asporto_omaggi", 0),
+                importo_asporto_omaggi=getattr(dati, "importo_asporto_omaggi", 0.0),
+                cauzioni=getattr(dati, "cauzioni", 0.0),
                 omaggi=dati.omaggi, ordini_omaggio=dati.ordini_omaggio,
                 pagamenti=dati.pagamenti,
                 note_personalizzate=self.cfg.note_stampa)
@@ -975,6 +1018,7 @@ class App(ctk.CTk):
         self._aggiorna_conteggio()
 
     def _carica_articoli(self):
+        """Carica solo i dati: i widget nascono quando la scheda viene aperta."""
         self.articoli = []
         self.checks = {}
         self._sospendi_conteggio = True
@@ -1080,6 +1124,7 @@ class App(ctk.CTk):
                      font=self._f("h1", size=16, weight="bold")).pack(anchor="w",
                                                                       pady=(6, 4))
 
+        # Unica riga di comando, sempre visibile anche ad altezza minima.
         riga = ctk.CTkFrame(tab, fg_color="transparent")
         riga.pack(fill="x", pady=(0, 6))
         self.combo = ctk.CTkComboBox(riga, values=elenco_stampanti() or ["-"],
@@ -1140,19 +1185,101 @@ class App(ctk.CTk):
                      font=self._f("hint", size=10), text_color=PALETTE["muted"],
                      wraplength=600, justify="left").pack(anchor="w", padx=(26, 0))
 
-        riga_coperto = ctk.CTkFrame(tab, fg_color="transparent")
-        riga_coperto.pack(fill="x", pady=6)
-        ctk.CTkLabel(riga_coperto, text="Importo coperto (EUR):",
+        riga_prezzi = ctk.CTkFrame(tab, fg_color="transparent")
+        riga_prezzi.pack(fill="x", pady=6)
+        ctk.CTkLabel(riga_prezzi, text="Fallback coperto (EUR):",
                      font=self._f("sottotitolo", size=11)).pack(side="left", padx=(0, 6))
-        self.entry_importo_coperto = ctk.CTkEntry(riga_coperto, width=80, height=30,
+        self.entry_importo_coperto = ctk.CTkEntry(riga_prezzi, width=70, height=30,
                                                   font=self._f("chip", size=11))
         self.entry_importo_coperto.insert(0, f"{self._importo_coperto_cfg:.2f}")
-        self.entry_importo_coperto.pack(side="left", padx=(0, 6))
-        ctk.CTkLabel(riga_coperto,
-                     text="Serve solo se il gestionale non salva l'importo coperti "
-                          "nell'ordine; altrimenti vince il valore del database.",
+        self.entry_importo_coperto.pack(side="left", padx=(0, 10))
+        ctk.CTkLabel(riga_prezzi, text="Fallback asporto (EUR):",
+                     font=self._f("sottotitolo", size=11)).pack(side="left", padx=(0, 6))
+        self.entry_importo_asporto = ctk.CTkEntry(riga_prezzi, width=70, height=30,
+                                                  font=self._f("chip", size=11))
+        self.entry_importo_asporto.insert(0, f"{self._importo_asporto_cfg:.2f}")
+        self.entry_importo_asporto.pack(side="left", padx=(0, 6))
+        ctk.CTkLabel(riga_prezzi,
+                     text="Usati solo se la tabella 'configurazione' del gestionale "
+                          "non riporta coperto e asporto.",
                      font=self._f("hint", size=10), text_color=PALETTE["muted"],
-                     wraplength=420, justify="left").pack(side="left", padx=8)
+                     wraplength=300, justify="left").pack(side="left", padx=8)
+
+    def _salva_importo_coperto(self):
+        try:
+            valore = float(self.entry_importo_coperto.get().strip().replace(",", "."))
+        except ValueError:
+            self.entry_importo_coperto.delete(0, "end")
+            self.entry_importo_coperto.insert(0, f"{self._importo_coperto_cfg:.2f}")
+            return False
+        if hasattr(self.cfg, "set_importo_coperto"):
+            self.cfg.set_importo_coperto(valore)
+        log(f"Fallback importo coperto salvato: EUR {valore:.2f}")
+        return True
+
+    def _salva_importo_asporto(self):
+        try:
+            valore = float(self.entry_importo_asporto.get().strip().replace(",", "."))
+        except ValueError:
+            self.entry_importo_asporto.delete(0, "end")
+            self.entry_importo_asporto.insert(0, f"{self._importo_asporto_cfg:.2f}")
+            return False
+        if hasattr(self.cfg, "set_importo_asporto"):
+            self.cfg.set_importo_asporto(valore)
+        log(f"Fallback importo asporto salvato: EUR {valore:.2f}")
+        return True
+
+    def _aggiorna_stampanti(self):
+        valori = elenco_stampanti() or ["-"]
+        self.combo.configure(values=valori)
+        if self.cfg.stampante in valori:
+            self.combo.set(self.cfg.stampante)
+
+    def _salva_stampante_live(self, scelta):
+        self.cfg.set_stampante(scelta)
+        self.cfg.save()
+        self._aggiorna_pillole()
+        log(f"Stampante selezionata: {scelta}")
+
+    def _salva_mode_live(self, scelta):
+        self.cfg.set_modalita_stampa(scelta)
+        self.cfg.save()
+        self._aggiorna_pillole()
+        log(f"Modalita' di stampa: {scelta}")
+
+    def _salva_cassa_live(self):
+        self.cfg.set_ignora_cassa_veloce(self.var_cassa_veloce.get())
+        self.cfg.save()
+
+    def _salva_talloncini_live(self):
+        attivi = self.var_talloncini.get()
+        self.cfg.set_talloncini_attivi(attivi)
+        self.cfg.save()
+        log(f"Stampa talloncini: {'abilitata' if attivi else 'disabilitata'}")
+
+    def _salva_log_live(self):
+        attivo = self.var_log.get()
+        self.cfg.set_log_attivo(attivo)
+        self.cfg.save()
+        set_attivo(attivo)
+        self._aggiorna_pillole()
+        log(f"Produzione file di log: {'attiva' if attivo else 'disattiva'}")
+
+    def test_stampa(self):
+        stampante = self.combo.get()
+        if not stampante or stampante == "-":
+            log("Test stampa annullato: nessuna stampante selezionata.")
+            return
+        threading.Thread(target=self._test_stampa_thread,
+                         args=(self.cfg.modalita_stampa, stampante), daemon=True).start()
+
+    def _test_stampa_thread(self, modalita, stampante):
+        try:
+            stampa_talloncino(modalita, stampante, "TEST STAMPANTE", 0)
+            log(f"Stampa di test inviata a {stampante} [{modalita}]")
+        except Exception:  # noqa: BLE001 - la GUI non deve morire
+            log("Errore durante la stampa di test:")
+            log(traceback.format_exc())
 
     # --------------------------- PERSONALIZZAZIONE ---------------------------
     def _tab_personalizzazione(self, tab):
@@ -1198,6 +1325,7 @@ class App(ctk.CTk):
         self._aggiorna_anteprima_note()
 
     def _limita_note(self, _evento=None):
+        """Vincolo duro: RIGHE_NOTE_MAX righe da LARGHEZZA_DEFAULT colonne."""
         testo = self.txt_note.get("1.0", "end-1c")
         righe = testo.split("\n")
         cambiata = False
@@ -1259,7 +1387,6 @@ class App(ctk.CTk):
         self.cfg.save()
         log(f"Note di fine scontrino salvate ({len(testo.splitlines())} righe).")
 
-    # ------------------------------ MANUTENZIONE ------------------------------
     # ------------------------------ MANUTENZIONE ------------------------------
     def _tab_manutenzione(self, tab):
         ctk.CTkLabel(tab, text="Manutenzione database",
@@ -1477,72 +1604,6 @@ class App(ctk.CTk):
         log(f"Pulizia database: {msg}")
         self._aggiorna_conteggio_sospesi()
 
-    # ------------------------------ configurazione: azioni ------------------------------
-    def _salva_importo_coperto(self):
-        try:
-            valore = float(self.entry_importo_coperto.get().strip().replace(",", "."))
-        except ValueError:
-            self.entry_importo_coperto.delete(0, "end")
-            self.entry_importo_coperto.insert(0, f"{self._importo_coperto_cfg:.2f}")
-            return False
-        if hasattr(self.cfg, "set_importo_coperto"):
-            self.cfg.set_importo_coperto(valore)
-            self.cfg.save()
-        log(f"Importo coperto salvato: EUR {valore:.2f}")
-        return True
-
-    def _aggiorna_stampanti(self):
-        valori = elenco_stampanti() or ["-"]
-        self.combo.configure(values=valori)
-        if self.cfg.stampante in valori:
-            self.combo.set(self.cfg.stampante)
-
-    def _salva_stampante_live(self, scelta):
-        self.cfg.set_stampante(scelta)
-        self.cfg.save()
-        self._aggiorna_pillole()
-        log(f"Stampante selezionata: {scelta}")
-
-    def _salva_mode_live(self, scelta):
-        self.cfg.set_modalita_stampa(scelta)
-        self.cfg.save()
-        self._aggiorna_pillole()
-        log(f"Modalita' di stampa: {scelta}")
-
-    def _salva_cassa_live(self):
-        self.cfg.set_ignora_cassa_veloce(self.var_cassa_veloce.get())
-        self.cfg.save()
-
-    def _salva_talloncini_live(self):
-        attivi = self.var_talloncini.get()
-        self.cfg.set_talloncini_attivi(attivi)
-        self.cfg.save()
-        log(f"Stampa talloncini: {'abilitata' if attivi else 'disabilitata'}")
-
-    def _salva_log_live(self):
-        attivo = self.var_log.get()
-        self.cfg.set_log_attivo(attivo)
-        self.cfg.save()
-        set_attivo(attivo)
-        self._aggiorna_pillole()
-        log(f"Produzione file di log: {'attiva' if attivo else 'disattiva'}")
-
-    def test_stampa(self):
-        stampante = self.combo.get()
-        if not stampante or stampante == "-":
-            log("Test stampa annullato: nessuna stampante selezionata.")
-            return
-        threading.Thread(target=self._test_stampa_thread,
-                         args=(self.cfg.modalita_stampa, stampante), daemon=True).start()
-
-    def _test_stampa_thread(self, modalita, stampante):
-        try:
-            stampa_talloncino(modalita, stampante, "TEST STAMPANTE", 0)
-            log(f"Stampa di test inviata a {stampante} [{modalita}]")
-        except Exception:  # noqa: BLE001 - la GUI non deve morire
-            log("Errore durante la stampa di test:")
-            log(traceback.format_exc())
-
     # ============================== FOOTER ==============================
     def _build_footer(self):
         foot = ctk.CTkFrame(self, fg_color=PALETTE["surface"], corner_radius=10)
@@ -1557,6 +1618,7 @@ class App(ctk.CTk):
 
     def salva_cfg(self):
         self._salva_importo_coperto()
+        self._salva_importo_asporto()
         self.cfg.set_stampante(self.combo.get())
         self.cfg.set_ignora_cassa_veloce(self.var_cassa_veloce.get())
         self.cfg.set_talloncini_attivi(self.var_talloncini.get())
@@ -1570,7 +1632,8 @@ class App(ctk.CTk):
         log(f"Config salvata: {self.cfg.stampante} / "
             f"appoggio={self.cfg.reparto_appoggio} / "
             f"{len(self.cfg.articoli_ids)} articoli / "
-            f"coperto={self._importo_coperto_cfg:.2f}")
+            f"fallback coperto={self._importo_coperto_cfg:.2f} / "
+            f"fallback asporto={self._importo_asporto_cfg:.2f}")
 
     def aggiorna_stato(self):
         testo = (f"Ultimo ordine letto: {self.stats['ultimo_ordine']}   ·   "

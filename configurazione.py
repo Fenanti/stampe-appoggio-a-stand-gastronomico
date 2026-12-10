@@ -2,8 +2,9 @@ r"""Lettura e scrittura di talloncini_daemon.ini, thread-safe.
 
 La URL del database arriva da C:\sagra\sagra.ini, chiave database_url:
 il gestionale resta la fonte autorevole e il demone la segue a ogni avvio.
-Le note di fine scontrino sono salvate come stringa unica con '\n' escapati,
-cosi' configparser non le spezza in righe di continuazione ambigue.
+Le note di fine scontrino sono salvate come stringa unica con '\n' escapati.
+I campi importo_coperto e importo_asporto servono solo come FALLBACK se la
+tabella 'configurazione' del gestionale non esiste o non ha quei valori.
 """
 import configparser
 import threading
@@ -25,6 +26,7 @@ _VALORI_DEFAULT = {
         "log_attivo": "true",
         "talloncini_attivi": "true",
         "importo_coperto": "0",
+        "importo_asporto": "0",
     },
     "stampa": {"note_fine_scontrino": ""},
     "stato": {"ultimo_id": "0"},
@@ -64,6 +66,7 @@ class Config:
             ("opzioni", "log_attivo", "true"),
             ("opzioni", "talloncini_attivi", "true"),
             ("opzioni", "importo_coperto", "0"),
+            ("opzioni", "importo_asporto", "0"),
             ("database", "segui_sagra_ini", "true"),
         ):
             if chiave not in self.cp[sezione]:
@@ -136,6 +139,11 @@ class Config:
             return float(self.cp["opzioni"].get("importo_coperto", "0") or 0)
 
     @property
+    def importo_asporto(self):
+        with self.lock:
+            return float(self.cp["opzioni"].get("importo_asporto", "0") or 0)
+
+    @property
     def note_stampa(self) -> str:
         """Testo libero di fine scontrino, con i ritorni a capo ripristinati."""
         with self.lock:
@@ -193,6 +201,10 @@ class Config:
     def set_importo_coperto(self, valore):
         with self.lock:
             self.cp["opzioni"]["importo_coperto"] = f"{float(valore):.2f}"
+
+    def set_importo_asporto(self, valore):
+        with self.lock:
+            self.cp["opzioni"]["importo_asporto"] = f"{float(valore):.2f}"
 
     def set_note_stampa(self, testo: str):
         with self.lock:
