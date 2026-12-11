@@ -1,7 +1,21 @@
 """Palette e tema condivisi fra l'interfaccia principale e la wiki.
 
 Tenere qui la palette evita che gui.py e wiki.py si importino a vicenda.
+
+Ottimizzazioni:
+- il patch del tema e' costruito UNA volta a import (_PATCH_TEMA):
+  applica_tema() lo applica in modo idempotente, quindi richiamarla (per
+  esempio a ogni finestra) non ricostruisce dizioneri ne' rilegge la palette;
+- hex_rgb() memoizza la conversione esadecimale -> RGB e la cache viene
+  scaldata a import per tutta la palette: qualunque disegno custom o debug
+  che chiede i componenti di un colore non rifà il parsing a ogni chiamata.
+
+Nota: le conversioni per-widget dentro CustomTkinter avvengono nel suo draw
+engine e costano microsecondi per disegno; monkeypatcharle dall'esterno
+sarebbe fragile fra versioni della libreria, quindi non lo facciamo.
 """
+from functools import lru_cache
+
 import customtkinter as ctk
 
 PALETTE = {
@@ -41,42 +55,56 @@ REPARTO_LABEL = {
 }
 
 
-def applica_tema():
-    """Riveste tutti i widget (scrollbar incluse) con la palette del progetto."""
-    t = ctk.ThemeManager.theme
-    t.setdefault("CTkFrame", {}).update({
+@lru_cache(maxsize=64)
+def hex_rgb(colore: str) -> tuple:
+    """Componenti (r, g, b) di un colore esadecimale, memoizzate."""
+    c = colore.lstrip("#")
+    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def rgb(nome: str) -> tuple:
+    """Componenti RGB di un colore della palette, dalla cache scaldata."""
+    return _RGB[nome]
+
+
+# Cache scaldata a import: nessuna conversione a runtime per la palette.
+_RGB = {nome: hex_rgb(valore) for nome, valore in PALETTE.items()}
+
+# Patch del tema costruito una volta sola: applica_tema() lo applica e basta.
+_PATCH_TEMA = {
+    "CTkFrame": {
         "fg_color": PALETTE["surface"],
         "top_fg_color": PALETTE["surface2"],
         "border_color": PALETTE["line"],
-    })
-    t.setdefault("CTkLabel", {}).update({"text_color": PALETTE["paper"]})
-    t.setdefault("CTkButton", {}).update({
+    },
+    "CTkLabel": {"text_color": PALETTE["paper"]},
+    "CTkButton": {
         "fg_color": PALETTE["amber"],
         "hover_color": PALETTE["amber_hi"],
         "text_color": PALETTE["ink"],
         "border_color": PALETTE["line"],
-    })
-    t.setdefault("CTkEntry", {}).update({
+    },
+    "CTkEntry": {
         "fg_color": PALETTE["surface2"],
         "border_color": PALETTE["line"],
         "text_color": PALETTE["paper"],
         "placeholder_text_color": PALETTE["muted"],
-    })
-    t.setdefault("CTkComboBox", {}).update({
+    },
+    "CTkComboBox": {
         "fg_color": PALETTE["surface2"],
         "border_color": PALETTE["line"],
         "button_color": PALETTE["overlay"],
         "button_hover_color": PALETTE["amber_deep"],
         "text_color": PALETTE["paper"],
-    })
-    t.setdefault("CTkCheckBox", {}).update({
+    },
+    "CTkCheckBox": {
         "fg_color": PALETTE["amber"],
         "hover_color": PALETTE["amber_hi"],
         "border_color": PALETTE["muted"],
         "checkmark_color": PALETTE["ink"],
         "text_color": PALETTE["paper"],
-    })
-    t.setdefault("CTkTabview", {}).update({
+    },
+    "CTkTabview": {
         "fg_color": PALETTE["surface"],
         "border_color": PALETTE["line"],
         "segmented_button_fg_color": PALETTE["surface2"],
@@ -85,19 +113,37 @@ def applica_tema():
         "segmented_button_unselected_color": PALETTE["surface2"],
         "segmented_button_unselected_hover_color": PALETTE["overlay"],
         "text_color": PALETTE["paper"],
-    })
-    t.setdefault("CTkTextbox", {}).update({
+    },
+    "CTkTextbox": {
         "fg_color": PALETTE["surface2"],
         "border_color": PALETTE["line"],
         "text_color": PALETTE["paper"],
         "scrollbar_button_color": PALETTE["overlay"],
         "scrollbar_button_hover_color": PALETTE["amber"],
-    })
-    t.setdefault("CTkScrollbar", {}).update({
+    },
+    "CTkScrollbar": {
         "fg_color": PALETTE["surface2"],
         "button_color": PALETTE["overlay"],
         "button_hover_color": PALETTE["amber"],
-    })
-    t.setdefault("CTkScrollableFrame", {}).update({
+    },
+    "CTkScrollableFrame": {
         "label_fg_color": PALETTE["surface2"],
-    })
+    },
+}
+
+_tema_applicato = False
+
+
+def applica_tema():
+    """Riveste tutti i widget (scrollbar incluse) con la palette del progetto.
+
+    Idempotente: la prima chiamata applica il patch precalcolato, le successive
+    non fanno nulla. Costruire i dizioneri a ogni chiamata era lavoro inutile.
+    """
+    global _tema_applicato
+    if _tema_applicato:
+        return
+    tema = ctk.ThemeManager.theme
+    for widget, valori in _PATCH_TEMA.items():
+        tema.setdefault(widget, {}).update(valori)
+    _tema_applicato = True

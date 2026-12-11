@@ -5,7 +5,16 @@ il gestionale resta la fonte autorevole e il demone la segue a ogni avvio.
 Le note di fine scontrino sono salvate come stringa unica con '\n' escapati.
 I campi importo_coperto e importo_asporto servono solo come FALLBACK se la
 tabella 'configurazione' del gestionale non esiste o non ha quei valori.
+
+Persistenza: le modifiche di servizio (ultimo_id a ogni ordine) NON scrivono
+il file a ogni chiamata: marciano lo stato come sporco e un thread di flush
+lo scrive al massimo ogni FLUSH_INTERVALLO secondi. Le azioni dell'operatore
+(save()) scrivono subito. Il compromesso e' dichiarato: in caso di crash
+dentro la finestra di flush si perde al piu' FLUSH_INTERVALLO secondi di
+avanzamento, e al riavvio quegli ordini vengono ristampati; in cambio il
+disco non viene battuto a ogni singolo talloncino.
 """
+import atexit
 import configparser
 import threading
 
@@ -15,6 +24,9 @@ from percorsi import CONFIG_FILE, SAGRA_INI
 _INTESTAZIONE = "; Configurazione Talloncini Daemon - modificabile anche a mano\n"
 
 _URL_FALLBACK = r"sqlite:///c:\sagra\database.db"
+
+# Secondi massimi fra una modifica di servizio e la scrittura su disco.
+FLUSH_INTERVALLO = 2.0
 
 _VALORI_DEFAULT = {
     "database": {"url": "", "segui_sagra_ini": "true"},
@@ -55,6 +67,9 @@ def leggi_url_sagra_ini() -> str:
 class Config:
     def __init__(self):
         self.lock = threading.RLock()
+        self._flush_lock = threading.Lock()
+        self._dirty = False
+        self._stop = threading.Event()
         self.cp = configparser.ConfigParser()
         self.cp.read_dict(_VALORI_DEFAULT)
         if CONFIG_FILE.exists():
@@ -80,6 +95,40 @@ class Config:
         self._allinea_url()
         set_attivo(self.log_attivo)
 
+        self._flusher = threading.Thread(
+            target=self._flush_loop, daemon=True, name="config-flush")
+        self._flusher.start()
+        atexit.register(self.flush)
+
+    # ------------------------- persistenza -------------------------
+    def _scrivi(self):
+        with self.lock, open(CONFIG_FILE, "w", encoding="utf-8") as f:
+            f.write(_INTESTAZIONE)
+            self.cp.write(f)
+
+    def _flush_loop(self):
+        while not self._stop.wait(FLUSH_INTERVALLO):
+            self.flush()
+
+    def flush(self):
+        """Scrive su disco se c'e' qualcosa di sporco; altrimenti non fa nulla."""
+        with self._flush_lock:
+            if not self._dirty:
+                return
+            self._dirty = False
+            self._scrivi()
+
+    def save(self):
+        """Scrittura immediata: per le azioni dell'operatore, non per il servizio."""
+        with self._flush_lock:
+            self._dirty = False
+            self._scrivi()
+
+    def chiudi(self):
+        """Ferma il flusher e scarica lo stato: da chiamare allo shutdown."""
+        self._stop.set()
+        self.flush()
+
     def _parse_articoli_ids(self) -> tuple:
         raw = self.cp["articoli"]["ids"]
         return tuple(int(x) for x in raw.split(",") if x.strip().isdigit())
@@ -98,11 +147,7 @@ class Config:
             self.save()
             log(f"URL database inizializzata: {self.cp['database']['url']}")
 
-    def save(self):
-        with self.lock, open(CONFIG_FILE, "w", encoding="utf-8") as f:
-            f.write(_INTESTAZIONE)
-            self.cp.write(f)
-
+    # ------------------------- lettura -------------------------
     @property
     def url(self):
         with self.lock:
@@ -145,7 +190,6 @@ class Config:
 
     @property
     def note_stampa(self) -> str:
-        """Testo libero di fine scontrino, con i ritorni a capo ripristinati."""
         with self.lock:
             return self.cp["stampa"].get("note_fine_scontrino", "").replace("\\n", "\n")
 
@@ -173,10 +217,12 @@ class Config:
         with self.lock:
             return self.cp.getint("stato", "ultimo_id")
 
+    # ------------------------- scrittura -------------------------
     def set_ultimo_id(self, valore):
+        """Avanzamento di servizio: sporco + flush differito, non scrittura immediata."""
         with self.lock:
             self.cp["stato"]["ultimo_id"] = str(valore)
-            self.save()
+            self._dirty = True
 
     def set_segui_sagra_ini(self, attivo):
         with self.lock:

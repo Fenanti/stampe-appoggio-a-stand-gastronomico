@@ -6,6 +6,28 @@ perche' PostgreSQL piega a minuscolo quelli non quotati (colonna
 "totalePagato"). Le colonne si leggono dal motore con SELECT ... LIMIT 0 e
 cursor.description: e' il nome che la query risolve davvero.
 
+SICUREZZA DELLE QUERY - tre regole, valide per tutto il progetto:
+
+1. IDENTIFICATORI (tabelle, colonne): non si parametrizzano in SQL, quindi
+   arrivano SOLO dall'introspezione dello schema (_tabelle, _colonne,
+   trova_tabella_righe) e passano sempre da quot(), che raddoppia le virgolette
+   interne. Un nome che non esiste nello schema non viene mai concatenato:
+   colonna_copia() e col() risolvono contro la mappa delle colonne reali.
+   Nessun testo scritto dall'operatore finisce nel SQL come identificatore:
+   l'unico percorso che lo permetteva (reparto di appoggio letto dall'INI)
+   passa da colonna_copia(), che valida sullo schema e solleva LookupError.
+
+2. VALORI: sempre segnaposto '?' e tupla di parametri, mai f-string. Vale per
+   id ordine, progressivi, pattern LIKE, liste di id (la lista dei '?' si
+   costruisce dalla QUANTITA' degli elementi, non dal loro valore).
+
+3. PERCENTUALI E PUNTI INTERROGATIVI NEL TESTO: su PostgreSQL i parametri
+   diventano '%s', quindi con parametri attivi un '%' letterale nel testo
+   verrebbe interpretato come interpolazione: i pattern LIKE viaggiano come
+   VALORI ('2026-10-31%'), mai scritti nel SQL. Per la stessa ragione il testo
+   delle query non deve contenere '?' letterali dentro stringhe SQL: la
+   conversione '?' -> '%s' e' testuale e non distingue i literal.
+
 Manutenzione:
   - pulisci_sospesi(): svuota la tabella sospesi e azzera il progressivo;
   - pulisci_movimenti(): cancella i movimenti (ordini e tabelle figlie,
@@ -21,6 +43,7 @@ from logger import log
 
 # Tabelle dei movimenti, in ordine figlio -> padre: cosi' le chiavi esterne
 # non bloccano la cancellazione neanche se il database le applica.
+# Sono costanti del programma, non input: l'ordine e' la difesa contro i vincoli.
 TABELLE_MOVIMENTO = (
     "righe_ingredienti",
     "righe_articoli",
@@ -62,9 +85,17 @@ class DB:
             self.dict_cursor = psycopg2.extras.RealDictCursor
             self.backend = "postgres"
         if log_connessione:
+            # la URL puo' contenere credenziali: il diario e' locale, ma e'
+            # bene sapere che questa riga le riporta quando il backend e' PG
             log(f"Connesso al database: {url} [{self.backend}]")
 
     def query(self, sql, params=()):
+        """Lettura parametrizzata.
+
+        Il testo SQL puo' contenere identificatori quotati (da quot()) e
+        segnaposto '?'; i valori stanno in params. Nessuna concatenazione di
+        dati esterni: vedi le tre regole in testa al modulo.
+        """
         with self._lock:
             if self.backend == "postgres":
                 sql = sql.replace("?", "%s")
@@ -83,7 +114,10 @@ class DB:
                 cur.close()
 
     def esegui(self, sql, params=()) -> int:
-        """Istruzione di scrittura; su SQLite effettua anche la commit."""
+        """Istruzione di scrittura; su SQLite effettua anche la commit.
+
+        Stesse regole di query(): identificatori quotati, valori parametrizzati.
+        """
         with self._lock:
             if self.backend == "postgres":
                 sql = sql.replace("?", "%s")
@@ -109,9 +143,20 @@ class DB:
 
     @staticmethod
     def quot(nome: str) -> str:
+        """Quota un identificatore per entrambi i motori.
+
+        Le virgolette interne vengono raddoppiate: e' la regola SQL standard,
+        quindi un nome con caratteri strani resta un identificatore e non puo'
+        chiudere la citazione per iniettare testo.
+        """
         return '"' + str(nome).replace('"', '""') + '"'
 
     def _colonne(self, tabella):
+        """Colonne reali di una tabella, lette dal motore (nessuna riga letta).
+
+        SELECT ... LIMIT 0 non restituisce dati: serve solo cursor.description.
+        Il nome tabella e' quotato; se la tabella non esiste si ritorna [].
+        """
         if tabella in self._cache_colonne:
             return self._cache_colonne[tabella]
         cols = []
@@ -128,6 +173,7 @@ class DB:
         return cols
 
     def _tabelle(self):
+        """Nomi delle tabelle visibili, dal catalogo del motore (non da input)."""
         if self._cache_tabelle is None:
             if self.backend == "sqlite":
                 self._cache_tabelle = [t["name"] for t in self.query(
@@ -139,13 +185,35 @@ class DB:
         return list(self._cache_tabelle)
 
     def colonne_reali(self, tabella: str) -> dict:
+        """Mappa nome_minuscolo -> nome_reale: la fonte degli identificatori."""
         return {c.lower(): c for c in self._colonne(tabella)}
 
     def col(self, tabella: str, nome: str) -> str:
+        """Identificatore quotato di una colonna, risolto sullo schema.
+
+        Se la colonna non esiste si quota il nome richiesto: la query fallira'
+        con un errore del motore, che e' il comportamento voluto (meglio un
+        errore esplicito che una colonna sbagliata silently usata).
+        """
         reali = self.colonne_reali(tabella)
         return self.quot(reali.get(nome.lower(), nome))
 
+    def colonna_copia(self, reparto: str) -> str:
+        """Identificatore quotato della colonna 'copia_<reparto>', validata.
+
+        Il suffisso puo' arrivare anche dal file di configurazione, che e'
+        modificabile a mano: NON viene mai concatenato nel SQL senza prima
+        verificare che la colonna esista nel listino. Se non esiste,
+        LookupError: chi chiama la traduce in un messaggio per l'operatore.
+        """
+        reali = self.colonne_reali("articoli")
+        voluto = f"copia_{reparto}".lower()
+        if voluto not in reali:
+            raise LookupError(f"reparto '{reparto}' non presente nel listino")
+        return self.quot(reali[voluto])
+
     def _nome_tabella(self, voluto: str):
+        """Nome reale di una tabella cercata per nome logico, o None."""
         for t in self._tabelle():
             if t.lower() == voluto:
                 return t
@@ -153,6 +221,11 @@ class DB:
 
     def giorno_sql(self, tabella: str = "ordini", alias: str = "o",
                    preferenza=("data", "serata")) -> str:
+        """Espressione SQL della giornata (YYYY-MM-DD) di un ordine.
+
+        L'identificatore della colonna arriva dallo schema; il CAST a TEXT e
+        la sottostringa sono identici su SQLite e PostgreSQL.
+        """
         reali = self.colonne_reali(tabella)
         for nome in preferenza:
             if nome in reali:
@@ -160,12 +233,18 @@ class DB:
         return "'Sconosciuta'"
 
     def reparti_disponibili(self):
+        """Reparti dedotti dalle colonne 'copia_*' del listino (solo schema)."""
         reparti = [c[len("copia_"):] for c in self._colonne("articoli")
                    if c.lower().startswith("copia_")]
         log(f"Reparti letti dal listino: {reparti}")
         return reparti
 
     def trova_tabella_righe(self, logga: bool = True):
+        """Individua la tabella delle righe e la mappa delle sue colonne.
+
+        Tutti i nomi restituiti vengono dal catalogo: sono questi, e solo
+        questi, gli identificatori che worker e chiusure inseriscono nel SQL.
+        """
         tabelle = self._tabelle()
         tabelle.sort(key=lambda t: (t.lower() != "righe", t.lower()))
         for tab in tabelle:
@@ -190,7 +269,11 @@ class DB:
 
     # ----------------------------- backup -----------------------------
     def backup_sqlite_su(self, percorso: str) -> bool:
-        """Snapshot online e coerente del database SQLite (backup API)."""
+        """Snapshot online e coerente del database SQLite (backup API).
+
+        La copia avviene sotto il lock delle query: e' coerente anche se la
+        cassa sta scrivendo, a differenza di un copia-e-incolla del file.
+        """
         if self.backend != "sqlite":
             return False
         dst = sqlite3.connect(percorso)
@@ -207,6 +290,13 @@ class DB:
 
     # ------------------------- manutenzione -------------------------
     def _azzera_progressivo(self, nome: str) -> bool:
+        """Azzera il contatore della tabella, per ciascun motore.
+
+        SQLite: il nome tabella e' un VALORE in sqlite_sequence, quindi viaggia
+        parametrizzato. PostgreSQL: il nome della sequence si risolve con
+        pg_get_serial_sequence (argomenti parametrizzati e castati) e si passa
+        a setval come regclass, mai concatenato nel testo.
+        """
         if self.backend == "sqlite":
             # con AUTOINCREMENT il contatore vive in sqlite_sequence
             try:
@@ -222,11 +312,12 @@ class DB:
             return False
         try:
             riga = self.query(
-                "SELECT pg_get_serial_sequence(?, ?) AS seq", (nome, id_col))[0]
+                "SELECT pg_get_serial_sequence(?::text, ?::text) AS seq",
+                (nome, id_col))[0]
             seq = riga["seq"]
             if not seq:
                 return False
-            self.esegui("SELECT setval(?, 1, false)", (seq,))
+            self.esegui("SELECT setval(?::regclass, 1, false)", (seq,))
             return True
         except Exception as err:  # noqa: BLE001 - si riporta l'esito
             log(f"Azzeramento progressivo di {nome} non riuscito: {err}")
@@ -249,6 +340,7 @@ class DB:
 
         Ritorna (righe_eliminate, progressivo_azzerato). Solleva LookupError
         se la tabella non esiste: chi chiama lo traduce in un messaggio.
+        Il nome tabella viene dal catalogo ed e' quotato: nessun input nel SQL.
         """
         nome = self._nome_tabella("sospesi")
         if nome is None:
@@ -273,6 +365,10 @@ class DB:
         cassa. E' l'opzione da usare solo su un database di prova.
 
         Non tocca mai: configurazione, stati e le tabelle di sistema.
+
+        Le tabelle cancellate sono SOLO quelle delle due costanti in testa al
+        modulo, incrociate con il catalogo: un nome non previsto non puo'
+        finire nella DELETE nemmeno per errore di chiamata.
 
         Ritorna [(tabella, righe_eliminate), ...] per il messaggio all'utente.
         """
