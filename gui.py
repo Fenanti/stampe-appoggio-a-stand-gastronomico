@@ -25,10 +25,11 @@ from schede import (
     SchedaRistampa,
 )
 from tema import PALETTE, applica_tema
+from versione import NOME_PRODOTTO, VERSIONE
 from wiki import WikiWindow
 from worker import Worker
 
-TICK_ORDINI = 10
+TICK_ORDINI = 15
 
 
 class App(SchedaRistampa, SchedaChiusura, SchedaArticoli, SchedaConfigurazione,
@@ -38,7 +39,7 @@ class App(SchedaRistampa, SchedaChiusura, SchedaArticoli, SchedaConfigurazione,
         ctk.set_appearance_mode("dark")
         applica_tema()
 
-        self.title("Talloncini Daemon · Sagra")
+        self.title(f"{NOME_PRODOTTO} V. {VERSIONE} · GSG")
         self.geometry("800x600")
         self.minsize(720, 580)
         self.configure(fg_color=PALETTE["bg"])
@@ -129,11 +130,11 @@ class App(SchedaRistampa, SchedaChiusura, SchedaArticoli, SchedaConfigurazione,
 
         sinistra = ctk.CTkFrame(head, fg_color="transparent")
         sinistra.pack(side="left", padx=12, pady=6)
-        ctk.CTkLabel(sinistra, text="TALLONCINI DAEMON",
+        ctk.CTkLabel(sinistra, text=f"{NOME_PRODOTTO.upper()}",
                      font=self._f("titolo", size=18, weight="bold"),
                      text_color=PALETTE["amber"]).pack(anchor="w")
         ctk.CTkLabel(sinistra,
-                     text="Un pezzo, uno scontrino · stampa singola per la sagra",
+                     text="CHIUSURA & Stampa Talloncini singoli",
                      font=self._f("sottotitolo", size=11),
                      text_color=PALETTE["muted"]).pack(anchor="w")
 

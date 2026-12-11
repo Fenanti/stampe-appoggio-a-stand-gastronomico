@@ -568,6 +568,8 @@ class SchedaChiusura:
                 importo_asporto=dati.importo_asporto,
                 ordini_asporto_omaggi=dati.ordini_asporto_omaggi,
                 importo_asporto_omaggi=dati.importo_asporto_omaggi,
+                prezzo_coperto=dati.prezzo_coperto,
+                prezzo_asporto=dati.prezzo_asporto,
                 cauzioni=dati.cauzioni,
                 omaggi=dati.omaggi, ordini_omaggio=dati.ordini_omaggio,
                 pagamenti=dati.pagamenti,

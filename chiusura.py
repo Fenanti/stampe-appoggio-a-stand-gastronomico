@@ -97,6 +97,8 @@ class DatiPeriodo:
     importo_asporto: float = 0.0
     ordini_asporto_omaggi: int = 0
     importo_asporto_omaggi: float = 0.0
+    prezzo_coperto: float = 0.0
+    prezzo_asporto: float = 0.0
     cauzioni: float = 0.0
     ordini_omaggio: int = 0
     pagamenti: list = field(default_factory=list)
@@ -630,6 +632,10 @@ def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
 
     ordini_asp_om, importo_asp_om = fetch_asporto_omaggi_periodo(
         db, pattern, per_giorno)
+    # NESSUN ricalcolo sull'asporto omaggio: l'importo resta quello del
+    # database (zero, perche' l'omaggio non addebita). Il costo unitario
+    # reale viaggia a parte (prezzo_asporto) e serve solo all'etichetta
+    # "quantita' x costo" della riga omaggio.
 
     return DatiPeriodo(
         totale=fetch_totale_periodo(db, pattern, per_giorno),
@@ -642,6 +648,8 @@ def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
         importo_asporto=round(importo_asporto, 2),
         ordini_asporto_omaggi=ordini_asp_om,
         importo_asporto_omaggi=round(importo_asp_om, 2),
+        prezzo_coperto=prezzo_coperto,
+        prezzo_asporto=prezzo_asporto,
         cauzioni=round(fetch_cauzioni_periodo(db, pattern, per_giorno), 2),
         ordini_omaggio=ordini_omaggio,
         pagamenti=fetch_pagamenti_periodo(db, pattern, per_giorno),
@@ -656,16 +664,18 @@ def costruisci_layout_stampa(
     titolo: str = "TOTALI SERATA",
     coperti: int = 0,
     importo_coperti: float = 0.0,
+    coperti_omaggio: int = 0,
     ordini_asporto: int = 0,
     importo_asporto: float = 0.0,
     ordini_asporto_omaggi: int = 0,
     importo_asporto_omaggi: float = 0.0,
+    prezzo_coperto: float = 0.0,
+    prezzo_asporto: float = 0.0,
     cauzioni: float = 0.0,
     omaggi: list[ArticoloVenduto] | None = None,
     ordini_omaggio: int = 0,
     pagamenti: list | None = None,
     note_personalizzate: str = "",
-    coperti_omaggio: int = 0,
 ) -> str:
     """Testo per termica, tre colonne fisse: DESCRIZIONE | QTA | TOTALE."""
     larghezza = max(24, int(larghezza))
@@ -696,11 +706,23 @@ def costruisci_layout_stampa(
         )
 
     def riga_asporto(ordini: int, importo: float) -> str:
-        """Riga ASPORTO con quantita' x prezzo, come i coperti."""
+        """Riga ASPORTO paganti con quantita' x prezzo, come i coperti."""
         unitario = prezzo_asporto_unitario(ordini, importo)
         etichetta = (f"ASPORTO {ordini} x {unitario:.2f}" if unitario is not None
                      else f"ASPORTO {ordini}")
         return riga(etichetta, None, importo)
+
+    def riga_gratuita(base: str, quantita: int, prezzo_unitario: float,
+                      importo_reale: float) -> str:
+        """Voce omaggio: quantita' x costo unitario REALE, totale incassato 0.
+
+        Il costo unitario e' quello vero (letto dalla configurazione del
+        gestionale), ma l'omaggio non addebita nulla: il totale e' l'importo
+        reale del database, cioe' zero. Niente numeri inventati.
+        """
+        etichetta = (f"{base} {quantita} x {prezzo_unitario:.2f}"
+                     if prezzo_unitario > 0 else f"{base} {quantita}")
+        return riga(etichetta, None, importo_reale)
 
     intestazione = (
         f"{'DESCRIZIONE':<{desc_w}} "
@@ -782,9 +804,11 @@ def costruisci_layout_stampa(
             out.append(riga(articolo.descrizione,
                             articolo.quantita_totale, articolo.totale))
         if ordini_asporto_omaggi or abs(importo_asporto_omaggi) > 0.005:
-            out.append(riga_asporto(ordini_asporto_omaggi, importo_asporto_omaggi))
+            out.append(riga_gratuita("ASPORTO", ordini_asporto_omaggi,
+                                     prezzo_asporto, importo_asporto_omaggi))
         if coperti_omaggio:
-            out.append(riga(f"COPERTI {coperti_omaggio} x 0.00", None, 0.0))
+            out.append(riga_gratuita("COPERTI", coperti_omaggio,
+                                     prezzo_coperto, 0.0))
 
     out += [linea_piena, centra("Grazie e buona serata!")]
 

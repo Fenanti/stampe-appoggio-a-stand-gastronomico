@@ -11,6 +11,8 @@
 # Il peso residuo e' quasi tutto stdlib + tkinter + Pillow + psycopg2: quei
 # quattro non si possono escludere senza rompere l'app, quindi il guadagno
 # realistico e' nell'ordine di 1.5-3 MB, non di meta' file.
+Get-Process | Where-Object { $_.Path -like "*StampaTalloncini\dist\*" } | Select-Object Id, ProcessName
+Stop-Process -Name "Talloncini_Chiusura" -Force -ErrorAction SilentlyContinue
 
 $ErrorActionPreference = "Stop"
 Set-Location -Path $PSScriptRoot
@@ -28,6 +30,7 @@ $argomenti = @(
     "--icon", "favicon.ico",
     "--add-data", "favicon.ico;.",
     "--add-data", "manuale.json;.",
+    "--add-data", "versione.txt;.",
     "--collect-data", "customtkinter",
     "--collect-submodules", "schede",
     "--hidden-import", "psycopg2.extras",
