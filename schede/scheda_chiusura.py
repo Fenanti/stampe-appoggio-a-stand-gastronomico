@@ -564,6 +564,7 @@ class SchedaChiusura:
                 pattern, dati.totale, dati.articoli, titolo=titolo,
                 coperti=dati.coperti, importo_coperti=dati.importo_coperti,
                 coperti_omaggio=dati.coperti_omaggio,
+                importo_coperti_omaggio=dati.importo_coperti_omaggio,
                 ordini_asporto=dati.ordini_asporto,
                 importo_asporto=dati.importo_asporto,
                 ordini_asporto_omaggi=dati.ordini_asporto_omaggi,

@@ -93,6 +93,7 @@ class DatiPeriodo:
     coperti: int = 0
     importo_coperti: float = 0.0
     coperti_omaggio: int = 0
+    importo_coperti_omaggio: float = 0.0
     ordini_asporto: int = 0
     importo_asporto: float = 0.0
     ordini_asporto_omaggi: int = 0
@@ -285,12 +286,13 @@ def fetch_totale_periodo(db: DB, pattern: str = "",
 
 
 def fetch_coperti_periodo(db: DB, pattern: str = "", per_giorno: bool = True):
-    """(coperti paganti, importo coperti dal DB o None, ordini omaggio, coperti omaggio).
+    """(coperti paganti, importo coperti paganti o None, ordini omaggio,
+    coperti omaggio, importo coperti omaggio).
 
-    L'importo viene sommato solo sugli ordini paganti con coperti > 0: un ordine
-    con coperti = 0 ma totale_coperto > 0 e' un'anomalia e non entra. I coperti
-    degli ordini omaggio vengono contati a parte: sono gratuiti, e il gestionale
-    li include nel suo 'Totale Coperti', quindi vanno mostrati negli omaggi.
+    L'importo paganti e' sommato solo sugli ordini con coperti > 0: un ordine
+    con coperti = 0 ma totale_coperto > 0 e' un'anomalia e non entra.
+    Per gli omaggi contiamo i coperti e leggiamo il loro importo reale
+    (totale_coperto), cosi' la sezione omaggi mostra i costi veri.
     """
     chiave, sorgente = _chiave_data(db, per_giorno)
     omaggio = cond_omaggio(db)
@@ -308,26 +310,31 @@ def fetch_coperti_periodo(db: DB, pattern: str = "", per_giorno: bool = True):
     if col_imp:
         expr_imp = (f"CASE WHEN {expr_num} > 0 THEN COALESCE(o.{col_imp}, 0) "
                     f"ELSE 0 END")
+        expr_imp_om = f"COALESCE(o.{col_imp}, 0)"
     else:
         expr_imp = "NULL"
+        expr_imp_om = "0"
 
     try:
         righe = db.query(
             f"SELECT SUM(CASE WHEN {omaggio} THEN 0 ELSE {expr_num} END) AS coperti, "
             f"SUM(CASE WHEN {omaggio} THEN 0 ELSE {expr_imp} END) AS importo, "
             f"SUM(CASE WHEN {omaggio} THEN 1 ELSE 0 END) AS omaggi, "
-            f"SUM(CASE WHEN {omaggio} THEN {expr_num} ELSE 0 END) AS coperti_omaggio "
+            f"SUM(CASE WHEN {omaggio} THEN {expr_num} ELSE 0 END) AS coperti_omaggio, "
+            f"SUM(CASE WHEN {omaggio} THEN {expr_imp_om} ELSE 0 END) "
+            f"AS importo_coperti_omaggio "
             f"FROM ordini o WHERE {chiave} LIKE ?", (like_pattern,))
         if not righe:
-            return 0, None, 0, 0
+            return 0, None, 0, 0, 0.0
         importo = righe[0]["importo"]
         return (int(righe[0]["coperti"] or 0),
                 float(importo) if importo is not None else None,
                 int(righe[0]["omaggi"] or 0),
-                int(righe[0]["coperti_omaggio"] or 0))
+                int(righe[0]["coperti_omaggio"] or 0),
+                float(righe[0]["importo_coperti_omaggio"] or 0))
     except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
         log(f"Errore coperti periodo ({sorgente}, {pattern}): {err}")
-        return 0, None, 0, 0
+        return 0, None, 0, 0, 0.0
 
 
 def fetch_asporto_periodo(db: DB, pattern: str = "",
@@ -594,8 +601,8 @@ def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
     prezzo_coperto = prezzo_coperto_db if prezzo_coperto_db > 0 else importo_coperto_cfg
     prezzo_asporto = prezzo_asporto_db if prezzo_asporto_db > 0 else importo_asporto_cfg
 
-    coperti, importo_da_db, ordini_omaggio, coperti_omaggio = fetch_coperti_periodo(
-        db, pattern, per_giorno)
+    coperti, importo_da_db, ordini_omaggio, coperti_omaggio, \
+        importo_coperti_omaggio = fetch_coperti_periodo(db, pattern, per_giorno)
     if importo_da_db is not None:
         importo_coperti = round(importo_da_db, 2)
     else:
@@ -644,6 +651,7 @@ def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
         coperti=coperti,
         importo_coperti=importo_coperti,
         coperti_omaggio=coperti_omaggio,
+        importo_coperti_omaggio=round(importo_coperti_omaggio, 2),
         ordini_asporto=ordini_asporto,
         importo_asporto=round(importo_asporto, 2),
         ordini_asporto_omaggi=ordini_asp_om,
@@ -674,6 +682,7 @@ def costruisci_layout_stampa(
     cauzioni: float = 0.0,
     omaggi: list[ArticoloVenduto] | None = None,
     ordini_omaggio: int = 0,
+    importo_coperti_omaggio: float = 0.0,
     pagamenti: list | None = None,
     note_personalizzate: str = "",
 ) -> str:
@@ -804,11 +813,19 @@ def costruisci_layout_stampa(
             out.append(riga(articolo.descrizione,
                             articolo.quantita_totale, articolo.totale))
         if ordini_asporto_omaggi or abs(importo_asporto_omaggi) > 0.005:
-            out.append(riga_gratuita("ASPORTO", ordini_asporto_omaggi,
-                                     prezzo_asporto, importo_asporto_omaggi))
+            unitario = prezzo_asporto_unitario(ordini_asporto_omaggi,
+                                               importo_asporto_omaggi)
+            etichetta = (f"ASPORTO {ordini_asporto_omaggi} x {unitario:.2f}"
+                         if unitario is not None
+                         else f"ASPORTO {ordini_asporto_omaggi}")
+            out.append(riga(etichetta, None, importo_asporto_omaggi))
         if coperti_omaggio:
-            out.append(riga_gratuita("COPERTI", coperti_omaggio,
-                                     prezzo_coperto, 0.0))
+            unitario = prezzo_coperto_unitario(coperti_omaggio,
+                                               importo_coperti_omaggio)
+            etichetta = (f"COPERTI {coperti_omaggio} x {unitario:.2f}"
+                         if unitario is not None
+                         else f"COPERTI {coperti_omaggio}")
+            out.append(riga(etichetta, None, importo_coperti_omaggio))
 
     out += [linea_piena, centra("Grazie e buona serata!")]
 
