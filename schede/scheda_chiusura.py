@@ -531,9 +531,11 @@ class SchedaChiusura:
                 extra.append(f"{d.ordini_asporto_omaggi} da asporto")
             if d.coperti_omaggio:
                 extra.append(f"{d.coperti_omaggio} coperti")
-            testo = f"Ordini omaggio esclusi: {d.ordini_omaggio}"
+            
+            testo = f"Ordini omaggio esclusi: {d.ordini_omaggio}\n"
             if extra:
-                testo += " (" + ", ".join(extra) + ", gratuiti)"
+                testo += "(" + ", ".join(extra) + ", gratuiti)"
+            
             ctk.CTkLabel(
                 self.container_distinta,
                 text=testo,
