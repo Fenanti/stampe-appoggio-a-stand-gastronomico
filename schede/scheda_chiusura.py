@@ -13,6 +13,7 @@ from chiusura import (
     fetch_riepilogo_serate,
     prezzo_asporto_unitario,
     prezzo_coperto_unitario,
+    svuota_cache,
 )
 from logger import log
 from stampante import stampa_testo
@@ -139,13 +140,15 @@ class SchedaChiusura:
         self._carica_chiusura(automatico=True)
 
     def _carica_chiusura(self, automatico=False):
+        if not automatico:
+            svuota_cache()  # "Aggiorna" a mano: ricalcola davvero, niente cache
         self.btn_carica_chiusura.configure(state="disabled", text="Caricamento...")
         threading.Thread(target=self._carica_chiusura_thread,
                          args=(automatico, self.per_giorno), daemon=True).start()
 
     def _carica_chiusura_thread(self, automatico=False, per_giorno=True):
         try:
-            self.riepilogo_serate = fetch_riepilogo_serate(self.db, per_giorno)
+            self.riepilogo_serate = fetch_riepilogo_serate(self.db_report, per_giorno)
             if automatico:
                 self.after(0, self._allinea_serata_recente)
             self.after(0, self._render_serate)
@@ -237,20 +240,26 @@ class SchedaChiusura:
                          daemon=True).start()
 
     def _carica_dati_thread(self, pattern, token, per_giorno):
-        try:
-            dati = fetch_dati_periodo(
-                self.db, pattern, per_giorno,
-                importo_coperto_cfg=self._importo_coperto_cfg,
-                importo_asporto_cfg=self._importo_asporto_cfg)
-        except Exception:  # noqa: BLE001 - la GUI non deve morire
-            log(traceback.format_exc())
-            return
+        # un caricamento alla volta: se nel frattempo l'operatore ha cambiato
+        # filtro, la richiesta rimasta in coda e' superata e non va eseguita
+        with self._lock_report:
+            if token != self._filtro_token:
+                return
+            try:
+                dati = fetch_dati_periodo(
+                    self.db_report, pattern, per_giorno,
+                    importo_coperto_cfg=self._importo_coperto_cfg,
+                    importo_asporto_cfg=self._importo_asporto_cfg)
+            except Exception:  # noqa: BLE001 - la GUI non deve morire
+                log(traceback.format_exc())
+                return
         self.after(0, self._applica_dati, dati, token, pattern)
 
     def _applica_dati(self, dati, token, pattern=""):
         if token != self._filtro_token:
             return
         self.dati_periodo = dati
+        self._pattern_dati = pattern
         self.lbl_periodo.configure(
             text=f"Periodo: {pattern or 'Tutti'} · {len(dati.articoli)} articoli")
         self._render_distinta()
@@ -552,6 +561,13 @@ class SchedaChiusura:
         if not pattern:
             self.lbl_stato_chiusura.configure(text="Inserisci almeno anno e mese",
                                               text_color=PALETTE["red"])
+            return
+        if pattern != self._pattern_dati:
+            # i dati a schermo sono di un altro periodo (o ancora in arrivo):
+            # stamparli sotto la data nuova sarebbe un totale sbagliato
+            self.lbl_stato_chiusura.configure(
+                text="Attendi: i dati di questo periodo sono ancora in caricamento",
+                text_color=PALETTE["amber"])
             return
         self.btn_stampa_chiusura.configure(state="disabled", text="Stampa...")
         threading.Thread(

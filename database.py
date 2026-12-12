@@ -38,8 +38,14 @@ Manutenzione:
 """
 import sqlite3
 import threading
+import time
 
 from logger import log
+
+# Una query piu' lenta di cosi' (o che resta in coda sul lock piu' di cosi')
+# lascia una riga "[prestazioni]" nel diario: serve a trovare i colli di bottiglia.
+SOGLIA_LENTA_MS = 500
+SOGLIA_ATTESA_MS = 1000
 
 # Tabelle dei movimenti, in ordine figlio -> padre: cosi' le chiavi esterne
 # non bloccano la cancellazione neanche se il database le applica.
@@ -96,7 +102,9 @@ class DB:
         segnaposto '?'; i valori stanno in params. Nessuna concatenazione di
         dati esterni: vedi le tre regole in testa al modulo.
         """
+        t_richiesta = time.perf_counter()
         with self._lock:
+            t_inizio = time.perf_counter()
             if self.backend == "postgres":
                 sql = sql.replace("?", "%s")
                 cur = self.conn.cursor(cursor_factory=self.dict_cursor)
@@ -112,6 +120,21 @@ class DB:
                 return cur.fetchall()
             finally:
                 cur.close()
+                self._segnala_lentezza(sql, t_richiesta, t_inizio)
+
+    @staticmethod
+    def _segnala_lentezza(sql, t_richiesta, t_inizio):
+        """Scrive nel diario le query lente o rimaste a lungo in coda sul lock.
+
+        Nel testo ci sono solo identificatori e segnaposto, mai i valori.
+        """
+        adesso = time.perf_counter()
+        attesa = (t_inizio - t_richiesta) * 1000
+        durata = (adesso - t_inizio) * 1000
+        if durata >= SOGLIA_LENTA_MS or attesa >= SOGLIA_ATTESA_MS:
+            testo = " ".join(str(sql).split())[:90]
+            log(f"[prestazioni] query {durata:.0f} ms "
+                f"(attesa lock {attesa:.0f} ms): {testo}")
 
     def esegui(self, sql, params=()) -> int:
         """Istruzione di scrittura; su SQLite effettua anche la commit.

@@ -8,6 +8,7 @@ sono traslocati identici, quindi il comportamento non cambia.
 La scheda Chiusura e' la prima e quella visibile all'avvio: il responsabile
 apre il programma e vede subito il riepilogo della serata, gia' caricato.
 """
+import threading
 import time
 
 import customtkinter as ctk
@@ -29,7 +30,7 @@ from versione import NOME_PRODOTTO, VERSIONE
 from wiki import WikiWindow
 from worker import Worker
 
-TICK_ORDINI = 15
+TICK_ORDINI = 5
 
 
 class App(SchedaRistampa, SchedaChiusura, SchedaArticoli, SchedaConfigurazione,
@@ -47,6 +48,11 @@ class App(SchedaRistampa, SchedaChiusura, SchedaArticoli, SchedaConfigurazione,
         self.cfg = Config()
         self.stats = {"talloncini": 0, "ultimo_ordine": "-"}
         self.db = DB(self.cfg.url)
+        # connessione dedicata ai riepiloghi: una query lenta di chiusura non
+        # deve tenere occupato il lock usato dal worker di stampa
+        self.db_report = DB(self.cfg.url, log_connessione=False)
+        self._lock_report = threading.Lock()
+        self._pattern_dati = None
         self._wiki = None
         self._fonts = {}
 

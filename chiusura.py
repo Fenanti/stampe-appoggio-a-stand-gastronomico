@@ -30,6 +30,8 @@ propria riga asporto (importo 0.00 se gratuito).
 
 Layout di stampa a tre colonne fisse: 42 su carta 80 mm, 32 su carta 58 mm.
 """
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass, field
 
 from database import DB
@@ -37,7 +39,7 @@ from logger import log
 from stampante import SEGNA_GRANDE, SEGNA_NORMALE
 
 LARGHEZZA_DEFAULT = 42
-LIMITE_GIORNI = 10
+LIMITE_GIORNI = 8
 RIGHE_NOTE_MAX = 5
 
 COLONNE_OMAGGIO = ("menu_omaggio", "omaggio", "menuomaggio", "persona_menu_omaggio")
@@ -60,6 +62,20 @@ COLONNE_NOME_PAGAMENTO = ("tipo_pagamento", "descrizione", "nome")
 
 SENZA_METODO = "(senza metodo)"
 _GIA_SEGNALATI: set = set()
+
+# Distinte gia' calcolate: chiave (database, periodo, criterio) -> (impronta,
+# articoli, omaggi). Si riusano solo se l'impronta dell'ordine del periodo non
+# e' cambiata (vedi _impronta_periodo): scorrere i giorni o ristampare non
+# rifa' il lavoro pesante.
+CACHE_MAX = 32
+_CACHE: "OrderedDict" = OrderedDict()
+_CACHE_LOCK = threading.Lock()
+
+
+def svuota_cache() -> None:
+    """Dimentica le distinte in memoria (pulsante Aggiorna, ripristini)."""
+    with _CACHE_LOCK:
+        _CACHE.clear()
 
 
 def _segnala_una_volta(chiave: str, messaggio: str) -> None:
@@ -485,13 +501,23 @@ def _righe_to_articoli(righe) -> list[ArticoloVenduto]:
     ]
 
 
-def _filtro_omaggio(db: DB, omaggi: bool) -> str:
-    cond = cond_omaggio(db)
-    return cond if omaggi else f"NOT {cond}"
+def _separa_omaggi(righe) -> tuple:
+    """Divide il risultato in (articoli paganti, articoli omaggio), ordine intatto."""
+    paganti = [r for r in righe if not int(r["is_omaggio"] or 0)]
+    regalati = [r for r in righe if int(r["is_omaggio"] or 0)]
+    return _righe_to_articoli(paganti), _righe_to_articoli(regalati)
 
 
-def _distinta_con_categorie(db: DB, chiave: str, like_pattern: str,
-                            omaggi: bool = False):
+def _distinta_con_categorie(db: DB, chiave: str, like_pattern: str):
+    """Distinta da righe_articoli, paganti e omaggi INSIEME (colonna is_omaggio).
+
+    Il dettaglio righe viene ridotto a UN record per riga (con piu' articoli
+    sulla stessa riga il JOIN diretto moltiplicherebbe quantita' e importi) e
+    SOLO per le righe del periodo scelto: la funzione di finestra non scorre
+    piu' l'intera tabella righe_articoli di tutte le sagre, che e' cio' che
+    faceva esplodere i tempi con un database grosso. Una query sola invece di
+    due (paganti, omaggi) dimezza ancora il costo.
+    """
     r_id = db.col("righe", "id")
     r_ord = db.col("righe", "id_ordine")
     r_desc = db.col("righe", "descrizione")
@@ -504,35 +530,46 @@ def _distinta_con_categorie(db: DB, chiave: str, like_pattern: str,
     a_pos = db.col("righe_articoli", "posizione")
     a_prezzo = db.col("righe_articoli", "prezzo")
 
-    prezzo = _prezzo_unitario_riga(db) or f"d.{a_prezzo}"
-    filtro = _filtro_omaggio(db, omaggi)
+    prezzo_riga = _prezzo_unitario_riga(db)
+    omaggio = cond_omaggio(db)
+    prezzo_sel = f"{prezzo_riga} AS prezzo_riga" if prezzo_riga else "NULL AS prezzo_riga"
+    prezzo = "p.prezzo_riga" if prezzo_riga else "d.prezzo"
 
     return db.query(
-        "WITH dettaglio AS ("
-        f"  SELECT {a_riga} AS id_riga, {a_cat} AS desc_tipologia, "
-        f"         {a_pcat} AS pos_tipologia, {a_pos} AS posizione, "
-        f"         {a_prezzo} AS prezzo, "
-        f"         ROW_NUMBER() OVER (PARTITION BY {a_riga} "
-        f"             ORDER BY COALESCE({a_pos}, 999999), {a_id}) AS rn "
-        "  FROM righe_articoli"
+        "WITH periodo AS ("
+        f"  SELECT o.{o_id} AS id_ordine, "
+        f"         CASE WHEN {omaggio} THEN 1 ELSE 0 END AS is_omaggio "
+        f"  FROM ordini o WHERE {chiave} LIKE ?"
+        "), righe_p AS ("
+        f"  SELECT r.{r_id} AS id_riga, r.{r_desc} AS descrizione, "
+        f"         r.{r_qta} AS quantita, {prezzo_sel}, pe.is_omaggio AS is_omaggio "
+        f"  FROM righe r JOIN periodo pe ON r.{r_ord} = pe.id_ordine"
+        "), dettaglio AS ("
+        f"  SELECT a.{a_riga} AS id_riga, a.{a_cat} AS desc_tipologia, "
+        f"         a.{a_pcat} AS pos_tipologia, a.{a_pos} AS posizione, "
+        f"         a.{a_prezzo} AS prezzo, "
+        f"         ROW_NUMBER() OVER (PARTITION BY a.{a_riga} "
+        f"             ORDER BY COALESCE(a.{a_pos}, 999999), a.{a_id}) AS rn "
+        "  FROM righe_articoli a "
+        f"  WHERE a.{a_riga} IN (SELECT id_riga FROM righe_p)"
         ") "
-        f"SELECT r.{r_desc} AS descrizione, "
+        "SELECT p.descrizione AS descrizione, "
         "COALESCE(NULLIF(TRIM(d.desc_tipologia), ''), 'Altro') AS categoria, "
+        "p.is_omaggio AS is_omaggio, "
         "MIN(COALESCE(d.pos_tipologia, 999999)) AS pos_cat, "
         "MIN(COALESCE(d.posizione, 999999)) AS pos_art, "
-        f"SUM(r.{r_qta}) AS qta_tot, "
-        f"SUM(r.{r_qta} * COALESCE({prezzo}, 0)) AS tot_euro "
-        "FROM righe r "
-        f"JOIN ordini o ON r.{r_ord} = o.{o_id} "
-        f"LEFT JOIN dettaglio d ON d.id_riga = r.{r_id} AND d.rn = 1 "
-        f"WHERE {chiave} LIKE ? AND {filtro} "
-        "GROUP BY 1, 2 "
+        "SUM(p.quantita) AS qta_tot, "
+        f"SUM(p.quantita * COALESCE({prezzo}, 0)) AS tot_euro "
+        "FROM righe_p p "
+        "LEFT JOIN dettaglio d ON d.id_riga = p.id_riga AND d.rn = 1 "
+        "GROUP BY 1, 2, 3 "
         "ORDER BY pos_cat ASC, categoria ASC, pos_art ASC, descrizione ASC",
         (like_pattern,),
     )
 
 
-def _distinta_base(db: DB, chiave: str, like_pattern: str, omaggi: bool = False):
+def _distinta_base(db: DB, chiave: str, like_pattern: str):
+    """Ripiego sul listino articoli, paganti e omaggi insieme."""
     r_ord = db.col("righe", "id_ordine")
     r_desc = db.col("righe", "descrizione")
     r_qta = db.col("righe", "quantita")
@@ -554,48 +591,108 @@ def _distinta_base(db: DB, chiave: str, like_pattern: str, omaggi: bool = False)
                                 "desc_categoria", "categoria")), None)
     categoria = db.quot(cat_reale) if cat_reale else "'Altro'"
     prezzo = prezzo_riga or f"l.{prezzo_listino}"
-    filtro = _filtro_omaggio(db, omaggi)
+    omaggio = cond_omaggio(db)
 
     return db.query(
-        "WITH listino AS ("
+        "WITH periodo AS ("
+        f"  SELECT o.{o_id} AS id_ordine, "
+        f"         CASE WHEN {omaggio} THEN 1 ELSE 0 END AS is_omaggio "
+        f"  FROM ordini o WHERE {chiave} LIKE ?"
+        "), listino AS ("
         f"  SELECT {a_desc} AS descrizione, MIN({prezzo_listino}) AS prezzo, "
         f"         MIN({categoria}) AS categoria "
         f"  FROM articoli GROUP BY {a_desc}"
         ") "
         f"SELECT r.{r_desc} AS descrizione, "
         "COALESCE(NULLIF(TRIM(l.categoria), ''), 'Altro') AS categoria, "
+        "pe.is_omaggio AS is_omaggio, "
         f"SUM(r.{r_qta}) AS qta_tot, "
         f"SUM(r.{r_qta} * COALESCE({prezzo}, 0)) AS tot_euro "
         "FROM righe r "
-        f"JOIN ordini o ON r.{r_ord} = o.{o_id} "
+        f"JOIN periodo pe ON r.{r_ord} = pe.id_ordine "
         f"LEFT JOIN listino l ON l.descrizione = r.{r_desc} "
-        f"WHERE {chiave} LIKE ? AND {filtro} "
-        "GROUP BY 1, 2 "
+        "GROUP BY 1, 2, 3 "
         "ORDER BY categoria ASC, descrizione ASC",
         (like_pattern,),
     )
 
 
-def fetch_articoli_venduti(db: DB, pattern: str = "", per_giorno: bool = True,
-                           omaggi: bool = False) -> list[ArticoloVenduto]:
+def _distinta_periodo(db: DB, pattern: str, per_giorno: bool) -> tuple:
+    """(articoli paganti, articoli omaggio) con UNA sola query pesante."""
     like_pattern = f"{pattern}%" if pattern else "%"
     chiave, _ = _chiave_data(db, per_giorno)
     if db.colonne_reali("righe_articoli"):
         try:
-            return _righe_to_articoli(
-                _distinta_con_categorie(db, chiave, like_pattern, omaggi))
+            return _separa_omaggi(
+                _distinta_con_categorie(db, chiave, like_pattern))
         except Exception as err:  # noqa: BLE001 - si prova il ripiego
             log(f"Distinta da righe_articoli non riuscita, uso il listino: {err}")
     try:
-        return _righe_to_articoli(_distinta_base(db, chiave, like_pattern, omaggi))
+        return _separa_omaggi(_distinta_base(db, chiave, like_pattern))
     except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
         log(f"Errore caricamento distinta: {err}")
-        return []
+        return [], []
+
+
+def fetch_articoli_venduti(db: DB, pattern: str = "", per_giorno: bool = True,
+                           omaggi: bool = False) -> list[ArticoloVenduto]:
+    """Articoli del periodo (omaggi=True: solo gli omaggi).
+
+    Se servono entrambi, meglio fetch_dati_periodo: una query sola.
+    """
+    paganti, regalati = _distinta_periodo(db, pattern, per_giorno)
+    return regalati if omaggi else paganti
+
+
+def _impronta_periodo(db: DB, pattern: str, per_giorno: bool):
+    """Impronta leggera del periodo: se non cambia, la distinta e' ancora valida.
+
+    Numero ordini, ultimo id, incasso netto e omaggi: una scansione di 'ordini'
+    senza toccare righe ne' dettagli. None se non calcolabile (niente cache).
+    """
+    chiave, _ = _chiave_data(db, per_giorno)
+    o_id = db.col("ordini", "id")
+    netto = _expr_pagato(db)
+    omaggio = cond_omaggio(db)
+    like_pattern = f"{pattern}%" if pattern else "%"
+    try:
+        r = db.query(
+            f"SELECT COUNT(*) AS n, MAX(o.{o_id}) AS ultimo, "
+            f"SUM(CASE WHEN {omaggio} THEN 0 ELSE {netto} END) AS tot, "
+            f"SUM(CASE WHEN {omaggio} THEN 1 ELSE 0 END) AS om "
+            f"FROM ordini o WHERE {chiave} LIKE ?", (like_pattern,))[0]
+        return (int(r["n"] or 0), r["ultimo"], round(float(r["tot"] or 0), 2),
+                int(r["om"] or 0))
+    except Exception as err:  # noqa: BLE001 - senza impronta niente cache
+        log(f"Impronta periodo non calcolabile: {err}")
+        return None
+
+
+def _distinta_con_cache(db: DB, pattern: str, per_giorno: bool,
+                        usa_cache: bool = True) -> tuple:
+    """(articoli, omaggi) dalla cache se il periodo non e' cambiato."""
+    impronta = _impronta_periodo(db, pattern, per_giorno) if usa_cache else None
+    chiave = (db.url, pattern, per_giorno)
+    if impronta is not None:
+        with _CACHE_LOCK:
+            voce = _CACHE.get(chiave)
+            if voce is not None and voce[0] == impronta:
+                _CACHE.move_to_end(chiave)
+                return voce[1], voce[2]
+    articoli, regalati = _distinta_periodo(db, pattern, per_giorno)
+    if impronta is not None and (articoli or regalati):
+        with _CACHE_LOCK:
+            _CACHE[chiave] = (impronta, articoli, regalati)
+            _CACHE.move_to_end(chiave)
+            while len(_CACHE) > CACHE_MAX:
+                _CACHE.popitem(last=False)
+    return articoli, regalati
 
 
 def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
                        importo_coperto_cfg: float = 0.0,
-                       importo_asporto_cfg: float = 0.0) -> DatiPeriodo:
+                       importo_asporto_cfg: float = 0.0,
+                       usa_cache: bool = True) -> DatiPeriodo:
     """Raccoglie tutto cio' che serve a schermo e in stampa, in un colpo solo."""
     prezzo_coperto_db, prezzo_asporto_db = fetch_prezzi_unitari(db)
     prezzo_coperto = prezzo_coperto_db if prezzo_coperto_db > 0 else importo_coperto_cfg
@@ -644,10 +741,14 @@ def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
     # reale viaggia a parte (prezzo_asporto) e serve solo all'etichetta
     # "quantita' x costo" della riga omaggio.
 
+    # la distinta e' la parte pesante: una query sola per paganti e omaggi,
+    # e nessuna query se il periodo non e' cambiato dall'ultima volta
+    articoli, omaggi = _distinta_con_cache(db, pattern, per_giorno, usa_cache)
+
     return DatiPeriodo(
         totale=fetch_totale_periodo(db, pattern, per_giorno),
-        articoli=fetch_articoli_venduti(db, pattern, per_giorno),
-        omaggi=fetch_articoli_venduti(db, pattern, per_giorno, omaggi=True),
+        articoli=articoli,
+        omaggi=omaggi,
         coperti=coperti,
         importo_coperti=importo_coperti,
         coperti_omaggio=coperti_omaggio,
