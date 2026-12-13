@@ -76,16 +76,38 @@ def _enc_riga(riga: str) -> bytes:
     return b"".join(pezzi)
 
 
-def costruisci_talloncino(descrizione: str, num_scontrino: int) -> bytes:
-    out = ESC + b"@"           # reset stampante
-    out += ESC + b"t\x13"      # tabella CP858 (Multilingual Latin I + Euro)
-    out += ESC + b"a\x01"      # allineamento centro
-    out += GS + b"!\x11"       # carattere doppio
+def _data_gg_mm_aaaa(data: str) -> str:
+    """YYYY-MM-DD (come esce dal database) -> GG/MM/AAAA; vuoto se non combacia.
+
+    'Sconosciuta' o un testo qualunque non producono una data inventata:
+    la riga resta 'Scontrino n. X' come prima.
+    """
+    parti = str(data or "").split("-")
+    if len(parti) == 3 and all(p.isdigit() for p in parti):
+        anno, mese, giorno = parti
+        return f"{giorno}/{mese}/{anno}"
+    return ""
+
+
+def _riga_scontrino(num_scontrino, data: str) -> str:
+    """'Scontrino n. 13' oppure 'Scontrino n. 13 del 02/12/2026'."""
+    giorno = _data_gg_mm_aaaa(data)
+    return f"Scontrino n. {num_scontrino}" + (f" del {giorno}" if giorno else "")
+
+
+def costruisci_talloncino(descrizione: str, num_scontrino: int,
+                          nome_sagra: str = "", data: str = "") -> bytes:
+    out = ESC + b"@"
+    out += ESC + b"t\x13"
+    out += ESC + b"a\x01"
+    if nome_sagra:
+        out += _enc(nome_sagra) + b"\n"
+    out += GS + b"!\x11"
     out += _enc(descrizione.upper()) + b"\n"
     out += GS + b"!\x00"
     out += _enc("1 PZ") + b"\n"
-    out += _enc(f"Scontrino n. {num_scontrino}") + b"\n\n\n\n"
-    out += GS + b"V\x42\x00"   # TAGLIO TAGLIERINA
+    out += _enc(_riga_scontrino(num_scontrino, data)) + b"\n\n\n\n"
+    out += GS + b"V\x42\x00"
     return out
 
 
@@ -102,45 +124,38 @@ def stampa_raw(nome_stampante: str, dati: bytes) -> None:
 
 
 # ----------------------------- MODALITA' DRIVER -----------------------------
-def stampa_via_driver(nome_stampante: str, descrizione: str, num_scontrino: int) -> None:
-    """Un job Windows per talloncino: pensa a tutto il driver."""
+def stampa_via_driver(nome_stampante: str, descrizione: str, num_scontrino: int,
+                      nome_sagra: str = "", data: str = "") -> None:
     dc = win32ui.CreateDC()
     dc.CreatePrinterDC(nome_stampante)
     try:
         dc.StartDoc(f"Talloncino {descrizione} n. {num_scontrino}")
         dc.StartPage()
-
         dpi = dc.GetDeviceCaps(win32con.LOGPIXELSY)
         centro = dc.GetDeviceCaps(win32con.HORZRES) // 2
-
         font_grande = win32ui.CreateFont({
-            "name": "Arial",
-            "height": dpi // 3,
-            "weight": win32con.FW_BOLD,
-        })
-        font_normale = win32ui.CreateFont({
-            "name": "Arial",
-            "height": dpi // 6,
-        })
-
+            "name": "Arial", "height": dpi // 3, "weight": win32con.FW_BOLD})
+        font_normale = win32ui.CreateFont({"name": "Arial", "height": dpi // 6})
         dc.SetBkMode(win32con.TRANSPARENT)
         dc.SetTextAlign(win32con.TA_CENTER)
-
         y = dpi // 4
+        if nome_sagra:
+            dc.SelectObject(font_normale)
+            dc.TextOut(centro, y, nome_sagra)
+            y += dpi // 6
         dc.SelectObject(font_grande)
         dc.TextOut(centro, y, descrizione.upper())
         y += dpi // 2
         dc.SelectObject(font_normale)
         dc.TextOut(centro, y, "1 PZ")
         y += dpi // 3
-        dc.TextOut(centro, y, f"Scontrino n. {num_scontrino}")
-
+        dc.TextOut(centro, y, _riga_scontrino(num_scontrino, data))
         dc.EndPage()
         dc.EndDoc()
     except Exception:
         try:
             dc.AbortDoc()
-        except Exception as err:  # noqa: BLE001 - abort su doc gia' chiuso: ignorabile
+        except Exception as err:  # noqa: BLE001
             log(f"AbortDoc non riuscito (ignorabile): {err}")
         raise
     finally:
@@ -243,11 +258,15 @@ def stampa_testo_via_driver(nome_stampante: str, testo: str) -> None:
 
 # ----------------------------- DISPATCHER -----------------------------
 def stampa_talloncino(modalita: str, nome_stampante: str,
-                      descrizione: str, num_scontrino: int) -> None:
+                      descrizione: str, num_scontrino: int,
+                      nome_sagra: str = "", data: str = "") -> None:
     if modalita == "raw":
-        stampa_raw(nome_stampante, costruisci_talloncino(descrizione, num_scontrino))
+        stampa_raw(nome_stampante,
+                   costruisci_talloncino(descrizione, num_scontrino,
+                                         nome_sagra, data))
     else:
-        stampa_via_driver(nome_stampante, descrizione, num_scontrino)
+        stampa_via_driver(nome_stampante, descrizione, num_scontrino,
+                          nome_sagra, data)
 
 
 def stampa_testo(modalita: str, nome_stampante: str, testo: str) -> None:

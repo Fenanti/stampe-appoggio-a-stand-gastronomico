@@ -1,13 +1,8 @@
 """Ristampa manuale dei talloncini di un ordine gia' emesso.
 
-Indipendente dal worker: non legge ne' modifica ultimo_id, quindi una
-ristampa non altera il flusso automatico degli ordini nuovi. Usa una
-connessione DB propria, cosi' non condivide mai quella del worker.
-
-Il riferimento temporale e' il GIORNO reale dell'ordine (colonna data),
-non la sessione di cassa, che puo' accorpare piu' giornate. Gli
-identificatori passano da DB.col(): su PostgreSQL una colonna mixed-case
-non si trova se scritta senza virgolette.
+Indipendente dal worker: non legge ne' modifica ultimo_id. Connessione DB
+propria. Il riferimento temporale e' il GIORNO reale dell'ordine. Il
+talloncino porta nome sagra (se configurato) e la data dell'ordine.
 """
 from database import DB
 from logger import log
@@ -15,7 +10,6 @@ from stampante import stampa_talloncino
 
 
 def _descrizioni_selezionate(db, ids):
-    """Descrizioni degli articoli flaggati, risolte dal listino."""
     if not ids:
         return set()
     segnaposto = ",".join("?" for _ in ids)
@@ -27,11 +21,6 @@ def _descrizioni_selezionate(db, ids):
 
 
 def _cerca_ordine(db, numero):
-    """Ordine piu' recente con quel progressivo, con il suo giorno reale.
-
-    Se l'espressione del giorno non e' disponibile si ripiega sul solo
-    progressivo: la ristampa non deve fallire per un dettaglio di contorno.
-    """
     prog = db.col("ordini", "progressivo")
     oid = db.col("ordini", "id")
     try:
@@ -49,13 +38,6 @@ def _cerca_ordine(db, numero):
 
 
 def ristampa_ordine(cfg, numero: int):
-    """Ristampa i talloncini dell'ordine con quel progressivo.
-
-    Ritorna (talloncini_stampati, messaggio, livello) con livello in
-    {"ok", "info", "errore"}. Il numero e' il progressivo stampato sul
-    talloncino ("Scontrino n. ..."); a parita' di progressivo su giorni
-    diversi vince l'ordine piu' recente.
-    """
     if not cfg.stampante:
         return 0, "Configura prima la stampante nella scheda Configurazione.", "errore"
     if not cfg.articoli_ids:
@@ -70,7 +52,6 @@ def ristampa_ordine(cfg, numero: int):
         ordini = _cerca_ordine(db, numero)
         if not ordini:
             return 0, f"Nessun ordine con numero {numero}.", "errore"
-
         ordine = ordini[0]
         giorno = ordine["giorno"] or "giorno non disponibile"
         if len(ordini) > 1:
@@ -95,11 +76,11 @@ def ristampa_ordine(cfg, numero: int):
                 colpito = r["d"] in descrizioni or bool(r["b"] and r["b"] in descrizioni)
             if not colpito:
                 continue
-            # ristampa esplicita: il filtro cassa veloce non si applica,
-            # l'operatore ha chiesto volontariamente questo ordine
             for _ in range(int(r["q"] or 0)):
                 stampa_talloncino(cfg.modalita_stampa, cfg.stampante,
-                                  r["d"], ordine["progressivo"])
+                                  r["d"], ordine["progressivo"],
+                                  nome_sagra=getattr(cfg, "nome_sagra", ""),
+                                  data=ordine["giorno"] or "")
                 stampati += 1
                 log(f"Ristampato talloncino: {r['d']} "
                     f"(scontrino {ordine['progressivo']}, giorno {giorno})")

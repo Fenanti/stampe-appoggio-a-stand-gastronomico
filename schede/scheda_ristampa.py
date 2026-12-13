@@ -43,6 +43,24 @@ class SchedaRistampa:
             text_color=PALETTE["muted"], wraplength=640, justify="left")
         self.lbl_esito_ristampa.pack(anchor="w", pady=4)
 
+        riga_sagra = ctk.CTkFrame(tab, fg_color="transparent")
+        riga_sagra.pack(fill="x", pady=(0, 6))
+        ctk.CTkLabel(riga_sagra, text="Nome Sagra:",
+                     font=self._f("sottotitolo", size=11)).pack(side="left", padx=(0, 6))
+        self.entry_nome_sagra = ctk.CTkEntry(
+            riga_sagra, width=260, height=30,
+            placeholder_text="es. Sagra di San Martino",
+            font=self._f("chip", size=11))
+        self.entry_nome_sagra.insert(0, self.cfg.nome_sagra)
+        self.entry_nome_sagra.pack(side="left", padx=(0, 6))
+        self.entry_nome_sagra.bind("<Return>", self._salva_nome_sagra)
+        self.entry_nome_sagra.bind("<FocusOut>", self._salva_nome_sagra)
+        ctk.CTkLabel(riga_sagra,
+                     text="Compare in testa a ogni talloncino; se resta vuoto "
+                          "il talloncino non cambia.",
+                     font=self._f("hint", size=10), text_color=PALETTE["muted"],
+                     wraplength=300, justify="left").pack(side="left", padx=8)
+
         testa_ordini = ctk.CTkFrame(tab, fg_color="transparent")
         testa_ordini.pack(fill="x", pady=(2, 2))
         self._chip(testa_ordini, PALETTE["blue"], altezza=12).pack(side="left", padx=(0, 6))
@@ -164,6 +182,14 @@ class SchedaRistampa:
         self.entry_ristampa.delete(0, "end")
         self.entry_ristampa.insert(0, str(numero))
         self.entry_ristampa.focus_set()
+
+    def _salva_nome_sagra(self, _evento=None):
+        testo = self.entry_nome_sagra.get().strip()
+        if testo == self.cfg.nome_sagra:
+            return
+        self.cfg.set_nome_sagra(testo)
+        self.cfg.save()
+        log(f"Nome sagra salvato: {testo or '(vuoto)'}")
 
     def avvia_ristampa(self):
         testo = self.entry_ristampa.get().strip()

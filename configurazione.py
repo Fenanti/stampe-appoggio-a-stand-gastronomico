@@ -45,8 +45,9 @@ _VALORI_DEFAULT = {
         "talloncini_attivi": "true",
         "importo_coperto": "0",
         "importo_asporto": "0",
+        "stampa": {"note_fine_scontrino": "", "nome_sagra": ""},
     },
-    "stampa": {"note_fine_scontrino": ""},
+    "stampa": {"note_fine_scontrino": "", "nome_sagra": ""},
     "chiusura": {
         "giorni_da_caricare": str(GIORNI_CHIUSURA_DEFAULT),
         "criterio": CRITERIO_CHIUSURA_DEFAULT,
@@ -100,6 +101,8 @@ class Config:
             self.cp.add_section("stampa")
         if "note_fine_scontrino" not in self.cp["stampa"]:
             self.cp["stampa"]["note_fine_scontrino"] = ""
+        if "nome_sagra" not in self.cp["stampa"]:
+            self.cp["stampa"]["nome_sagra"] = ""
 
         self._articoli_ids_cache = self._parse_articoli_ids()
         self._allinea_url()
@@ -202,6 +205,12 @@ class Config:
     def note_stampa(self) -> str:
         with self.lock:
             return self.cp["stampa"].get("note_fine_scontrino", "").replace("\\n", "\n")
+    
+    @property
+    def nome_sagra(self) -> str:
+        """Intestazione del talloncino: vuota = nessuna riga di intestazione."""
+        with self.lock:
+            return self.cp["stampa"].get("nome_sagra", "").strip()
 
     @property
     def giorni_chiusura(self) -> int:
@@ -286,6 +295,10 @@ class Config:
     def set_note_stampa(self, testo: str):
         with self.lock:
             self.cp["stampa"]["note_fine_scontrino"] = testo.replace("\n", "\\n")
+
+    def set_nome_sagra(self, testo: str):
+        with self.lock:
+            self.cp["stampa"]["nome_sagra"] = str(testo).strip()
 
     def set_giorni_chiusura(self, n):
         n = int(n)

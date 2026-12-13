@@ -165,7 +165,8 @@ class SchedaConfigurazione:
 
     def _test_stampa_thread(self, modalita, stampante):
         try:
-            stampa_talloncino(modalita, stampante, "TEST STAMPANTE", 0)
+            stampa_talloncino(modalita, stampante, "TEST STAMPANTE", 0,
+                    nome_sagra=self.cfg.nome_sagra)
             log(f"Stampa di test inviata a {stampante} [{modalita}]")
         except Exception:  # noqa: BLE001 - la GUI non deve morire
             log("Errore durante la stampa di test:")
