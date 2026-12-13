@@ -1,0 +1,23 @@
+Backend: sqlite | C:\\sagra\\database.db
+Dimensione delle tabelle:
+  ordini                    851 righe
+  righe                    1253 righe
+  righe_articoli           1253 righe
+  articoli                   22 righe
+
+Tempi:
+  elenco giorni (all'avvio)                          0.00 s
+Periodo misurato: 2026-12-12
+  periodo, a freddo (distinta + totali)              0.01 s
+  stesso periodo, ripetuto (cache)                   0.01 s
+
+Dettaglio query del caricamento a freddo:
+  0 ms (attesa lock 0 ms): SELECT COALESCE("coperto", 0) AS coperto, COALESCE("asporto", 0) AS asporto FROM configura
+  1 ms (attesa lock 0 ms): SELECT SUM(CASE WHEN (COALESCE(CAST(o."menu_omaggio" AS INTEGER), 0) <> 0) THEN 0 ELSE COA
+  1 ms (attesa lock 0 ms): SELECT SUM(CASE WHEN (COALESCE(CAST(o."esportazione" AS INTEGER), 0) <> 0) AND NOT (COALES
+  1 ms (attesa lock 0 ms): SELECT SUM(CASE WHEN (COALESCE(CAST(o."esportazione" AS INTEGER), 0) <> 0) AND (COALESCE(C
+  1 ms (attesa lock 0 ms): SELECT COUNT(*) AS n, MAX(o."id") AS ultimo, SUM(CASE WHEN (COALESCE(CAST(o."menu_omaggio"
+  3 ms (attesa lock 0 ms): WITH periodo AS ( SELECT o."id" AS id_ordine, CASE WHEN (COALESCE(CAST(o."menu_omaggio" AS
+  1 ms (attesa lock 0 ms): SELECT SUM(CASE WHEN (COALESCE(CAST(o."menu_omaggio" AS INTEGER), 0) <> 0) THEN 0 ELSE COA
+  1 ms (attesa lock 0 ms): SELECT COALESCE(TRIM(o."tipo_pagamento"), '') AS metodo, SUM(CASE WHEN (COALESCE(CAST(o."m
+  0 ms (attesa lock 0 ms): SELECT "tipo_pagamento" AS n FROM "tipo_pagamenti" ORDER BY "priorita"

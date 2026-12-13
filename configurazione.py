@@ -28,6 +28,12 @@ _URL_FALLBACK = r"sqlite:///c:\sagra\database.db"
 # Secondi massimi fra una modifica di servizio e la scrittura su disco.
 FLUSH_INTERVALLO = 2.0
 
+# Scheda Chiusura: quanti giorni/serate mostrare nell'elenco e quale criterio.
+GIORNI_CHIUSURA_DEFAULT = 8
+GIORNI_CHIUSURA_MIN = 1
+GIORNI_CHIUSURA_MAX = 100
+CRITERIO_CHIUSURA_DEFAULT = "serata"
+
 _VALORI_DEFAULT = {
     "database": {"url": "", "segui_sagra_ini": "true"},
     "stampante": {"nome": "", "modalita": "driver"},
@@ -41,6 +47,10 @@ _VALORI_DEFAULT = {
         "importo_asporto": "0",
     },
     "stampa": {"note_fine_scontrino": ""},
+    "chiusura": {
+        "giorni_da_caricare": str(GIORNI_CHIUSURA_DEFAULT),
+        "criterio": CRITERIO_CHIUSURA_DEFAULT,
+    },
     "stato": {"ultimo_id": "0"},
 }
 
@@ -194,6 +204,27 @@ class Config:
             return self.cp["stampa"].get("note_fine_scontrino", "").replace("\\n", "\n")
 
     @property
+    def giorni_chiusura(self) -> int:
+        """Giorni/serate da caricare nella scheda Chiusura (1-100, default 8)."""
+        with self.lock:
+            grezzo = self.cp["chiusura"].get("giorni_da_caricare", "")
+        try:
+            n = int(str(grezzo).strip())
+        except ValueError:
+            return GIORNI_CHIUSURA_DEFAULT
+        if not GIORNI_CHIUSURA_MIN <= n <= GIORNI_CHIUSURA_MAX:
+            return GIORNI_CHIUSURA_DEFAULT
+        return n
+
+    @property
+    def criterio_chiusura(self) -> str:
+        """'giorno' o 'serata' (default serata): l'ultima scelta dell'operatore."""
+        with self.lock:
+            grezzo = self.cp["chiusura"].get("criterio", "")
+        grezzo = str(grezzo).strip().lower()
+        return grezzo if grezzo in ("giorno", "serata") else CRITERIO_CHIUSURA_DEFAULT
+
+    @property
     def reparto_appoggio(self):
         with self.lock:
             return self.cp["articoli"]["reparto_appoggio"]
@@ -255,6 +286,22 @@ class Config:
     def set_note_stampa(self, testo: str):
         with self.lock:
             self.cp["stampa"]["note_fine_scontrino"] = testo.replace("\n", "\\n")
+
+    def set_giorni_chiusura(self, n):
+        n = int(n)
+        if not GIORNI_CHIUSURA_MIN <= n <= GIORNI_CHIUSURA_MAX:
+            raise ValueError(
+                f"giorni_da_caricare fuori intervallo "
+                f"({GIORNI_CHIUSURA_MIN}-{GIORNI_CHIUSURA_MAX}): {n}")
+        with self.lock:
+            self.cp["chiusura"]["giorni_da_caricare"] = str(n)
+
+    def set_criterio_chiusura(self, criterio):
+        criterio = str(criterio).strip().lower()
+        if criterio not in ("giorno", "serata"):
+            raise ValueError(f"criterio non valido: {criterio!r}")
+        with self.lock:
+            self.cp["chiusura"]["criterio"] = criterio
 
     def set_reparto_appoggio(self, reparto):
         with self.lock:

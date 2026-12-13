@@ -77,6 +77,9 @@ class DB:
         self._lock = threading.Lock()
         self._cache_colonne = {}
         self._cache_tabelle = None
+        # registro opzionale dei tempi delle query di UN thread (misura tempi)
+        self._registro = None
+        self._registro_thread = None
         if url.startswith("sqlite"):
             self.percorso = url.replace("sqlite:///", "").split("?")[0]
             self.conn = sqlite3.connect(self.percorso, check_same_thread=False)
@@ -122,19 +125,37 @@ class DB:
                 cur.close()
                 self._segnala_lentezza(sql, t_richiesta, t_inizio)
 
-    @staticmethod
-    def _segnala_lentezza(sql, t_richiesta, t_inizio):
-        """Scrive nel diario le query lente o rimaste a lungo in coda sul lock.
+    def avvia_registro(self) -> None:
+        """Registra i tempi di OGNI query eseguita dal thread che chiama.
+
+        Serve alla misura dei tempi: le query degli altri thread (worker di
+        stampa incluso) non finiscono nel registro e la soglia del diario non
+        cambia per nessuno.
+        """
+        self._registro = []
+        self._registro_thread = threading.get_ident()
+
+    def ferma_registro(self) -> list:
+        """Chiude il registro e ritorna [(durata_ms, attesa_ms, testo_sql), ...]."""
+        registro, self._registro = self._registro or [], None
+        self._registro_thread = None
+        return registro
+
+    def _segnala_lentezza(self, sql, t_richiesta, t_inizio):
+        """Registro (se attivo) e diario per le query lente o rimaste in coda.
 
         Nel testo ci sono solo identificatori e segnaposto, mai i valori.
         """
         adesso = time.perf_counter()
         attesa = (t_inizio - t_richiesta) * 1000
         durata = (adesso - t_inizio) * 1000
+        testo = " ".join(str(sql).split())
+        registro = self._registro
+        if registro is not None and threading.get_ident() == self._registro_thread:
+            registro.append((durata, attesa, testo))
         if durata >= SOGLIA_LENTA_MS or attesa >= SOGLIA_ATTESA_MS:
-            testo = " ".join(str(sql).split())[:90]
             log(f"[prestazioni] query {durata:.0f} ms "
-                f"(attesa lock {attesa:.0f} ms): {testo}")
+                f"(attesa lock {attesa:.0f} ms): {testo[:90]}")
 
     def esegui(self, sql, params=()) -> int:
         """Istruzione di scrittura; su SQLite effettua anche la commit.

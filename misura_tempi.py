@@ -1,34 +1,19 @@
-"""Misura quanto impiegano le query della scheda Chiusura sul TUO database.
+"""Misura i tempi della scheda Chiusura da riga di comando.
+
+Fa la stessa misura del pulsante "Misura tempi" della scheda Manutenzione, ma
+senza aprire il programma: utile sul PC server o se la finestra non parte.
 
 Uso (dalla cartella del programma, con il venv attivo):
     python misura_tempi.py                    # ultimo giorno, URL da talloncini_daemon.ini
     python misura_tempi.py 2026-09            # un mese intero
     python misura_tempi.py 2026-09-20 "postgresql://sagra:sagra@192.168.1.10:5432/sagra"
 
-Scrive anche misura_tempi.txt: incollalo in chat se i tempi restano alti.
-Non scrive nulla nel database e non stampa la password.
+Scrive anche misura_tempi.txt. Non scrive nulla nel database.
 """
 import sys
-import time
 
-import database
 from database import DB
-import chiusura
-
-righe_out: list[str] = []
-
-
-def out(testo: str = "") -> None:
-    print(testo)
-    righe_out.append(testo)
-
-
-def cronometra(etichetta, funzione):
-    t0 = time.perf_counter()
-    risultato = funzione()
-    secondi = time.perf_counter() - t0
-    out(f"  {etichetta:<46} {secondi:8.2f} s")
-    return risultato
+from prestazioni import misura_chiusura
 
 
 def main() -> None:
@@ -39,44 +24,16 @@ def main() -> None:
         from configurazione import Config
         url = Config().url
 
-    db = DB(url, log_connessione=False)
-    out(f"Backend: {db.backend} | {db.percorso}")
+    righe: list[str] = []
 
-    out("Dimensione delle tabelle:")
-    for tabella in ("ordini", "righe", "righe_articoli", "articoli"):
-        if db.colonne_reali(tabella):
-            n = db.query(f'SELECT COUNT(*) AS n FROM "{tabella}"')[0]["n"]
-            out(f"  {tabella:<18} {n:>10} righe")
+    def scrivi(testo: str) -> None:
+        print(testo)
+        righe.append(testo)
 
-    # ogni query, anche veloce, finisce in questa lista con il suo tempo
-    per_query: list[str] = []
-    database.SOGLIA_LENTA_MS = 0
-    database.log = per_query.append
-
-    out()
-    out("Tempi:")
-    serate = cronometra("elenco giorni (all'avvio)",
-                        lambda: chiusura.fetch_riepilogo_serate(db, True))
-    if not pattern and serate:
-        pattern = serate[0].data_serata
-    out(f"Periodo misurato: {pattern or 'tutto'}")
-    chiusura.svuota_cache()
-    per_query.clear()
-    cronometra("periodo, a freddo (distinta + totali)",
-               lambda: chiusura.fetch_dati_periodo(db, pattern, True, 0.0, 0.0))
-    dettaglio = list(per_query)
-    cronometra("stesso periodo, ripetuto (cache)",
-               lambda: chiusura.fetch_dati_periodo(db, pattern, True, 0.0, 0.0))
-
-    out()
-    out("Dettaglio query del caricamento a freddo:")
-    for riga in dettaglio:
-        out("  " + riga.replace("[prestazioni] query ", ""))
-
+    misura_chiusura(DB(url, log_connessione=False), pattern, True, scrivi=scrivi)
     with open("misura_tempi.txt", "w", encoding="utf-8") as f:
-        f.write("\n".join(righe_out))
-    out()
-    out("Salvato in misura_tempi.txt")
+        f.write("\n".join(righe))
+    print("Salvato in misura_tempi.txt")
 
 
 if __name__ == "__main__":

@@ -39,7 +39,7 @@ from logger import log
 from stampante import SEGNA_GRANDE, SEGNA_NORMALE
 
 LARGHEZZA_DEFAULT = 42
-LIMITE_GIORNI = 8
+LIMITE_GIORNI = 8  # valore di ripiego: l'operatore lo sceglie in Chiusura (ini)
 RIGHE_NOTE_MAX = 5
 
 COLONNE_OMAGGIO = ("menu_omaggio", "omaggio", "menuomaggio", "persona_menu_omaggio")

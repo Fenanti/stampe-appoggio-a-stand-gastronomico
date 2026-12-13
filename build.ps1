@@ -11,6 +11,13 @@
 # Il peso residuo e' quasi tutto stdlib + tkinter + Pillow + psycopg2: quei
 # quattro non si possono escludere senza rompere l'app, quindi il guadagno
 # realistico e' nell'ordine di 1.5-3 MB, non di meta' file.
+#
+# Splash screen: se nella cartella c'e' splash_screen.jpg, l'exe lo mostra
+# SUBITO al doppio click (prima ancora dell'estrazione dei file) e lo chiude
+# quando la finestra del programma e' pronta (vedi main.py). L'immagine viene
+# incorporata nell'exe: se la cambi, ricompila. Con -SenzaSplash si salta.
+param([switch]$SenzaSplash)
+
 Get-Process | Where-Object { $_.Path -like "*StampaTalloncini\dist\*" } | Select-Object Id, ProcessName
 Stop-Process -Name "Talloncini_Chiusura" -Force -ErrorAction SilentlyContinue
 
@@ -46,6 +53,16 @@ $argomenti = @(
     "--exclude-module", "venv",
     "main.py"
 )
+
+$splash = Join-Path $PSScriptRoot "splash_screen.jpg"
+if (-not $SenzaSplash) {
+    if (Test-Path $splash) {
+        $argomenti = @("--splash", "splash_screen.jpg") + $argomenti
+        Write-Host "Splash screen: splash_screen.jpg" -ForegroundColor Cyan
+    } else {
+        Write-Host "splash_screen.jpg non trovato: l'exe partira' senza splash." -ForegroundColor Yellow
+    }
+}
 
 python -m PyInstaller @argomenti
 if ($LASTEXITCODE -ne 0) { throw "Build fallita: vedi l'output di PyInstaller qui sopra." }

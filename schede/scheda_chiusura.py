@@ -15,6 +15,7 @@ from chiusura import (
     prezzo_coperto_unitario,
     svuota_cache,
 )
+from configurazione import GIORNI_CHIUSURA_MAX, GIORNI_CHIUSURA_MIN
 from logger import log
 from stampante import stampa_testo
 from tema import PALETTE
@@ -37,7 +38,12 @@ class SchedaChiusura:
             valori.append("Serata")
         if not valori:
             valori = ["Giorno"]
-        self.per_giorno = "Giorno" in valori
+        # l'ultima scelta dell'operatore (default: serata); se il database non
+        # offre quel criterio si ripiega sul primo disponibile
+        preferito = "Serata" if self.cfg.criterio_chiusura == "serata" else "Giorno"
+        if preferito not in valori:
+            preferito = valori[0]
+        self.per_giorno = preferito == "Giorno"
 
         self.seg_criterio = ctk.CTkSegmentedButton(
             riga_criterio, values=valori, height=28,
@@ -86,6 +92,20 @@ class SchedaChiusura:
             entry.bind("<Down>", lambda e: self._scorri_serata(1))
             entry.bind("<Up>", lambda e: self._scorri_serata(-1))
 
+        ctk.CTkLabel(riga_ctrl, text="Mostra:",
+                     font=self._f("sottotitolo", size=11)).pack(side="left",
+                                                                padx=(14, 4))
+        self.entry_n_giorni = ctk.CTkEntry(riga_ctrl, width=40, height=32,
+                                           font=self._f("chip", size=11))
+        self.entry_n_giorni.insert(0, str(self.cfg.giorni_chiusura))
+        self.entry_n_giorni.pack(side="left", padx=2)
+        self.lbl_unita_giorni = ctk.CTkLabel(
+            riga_ctrl, text="giorni" if self.per_giorno else "serate",
+            font=self._f("sottotitolo", size=11))
+        self.lbl_unita_giorni.pack(side="left", padx=(2, 0))
+        self.entry_n_giorni.bind("<Return>", self._applica_n_giorni)
+        self.entry_n_giorni.bind("<FocusOut>", self._applica_n_giorni)
+
         self.btn_stampa_chiusura = ctk.CTkButton(
             riga_ctrl, text="Stampa Totali", width=120, height=32,
             fg_color=PALETTE["green"], hover_color="#2ecc71",
@@ -110,7 +130,8 @@ class SchedaChiusura:
         testa.pack(fill="x", padx=8, pady=(6, 3))
         self._chip(testa, PALETTE["blue"]).pack(side="left", padx=(0, 6))
         self.lbl_titolo_serate = ctk.CTkLabel(
-            testa, text="Riepilogo Giorni", font=self._f("h2", size=12, weight="bold"))
+            testa, text="Riepilogo Giorni" if self.per_giorno else "Riepilogo Serate",
+            font=self._f("h2", size=12, weight="bold"))
         self.lbl_titolo_serate.pack(side="left")
         self.scroll_serate = ctk.CTkScrollableFrame(frame_serate)
         self.scroll_serate.pack(fill="both", expand=True, padx=6, pady=(0, 6))
@@ -137,7 +158,35 @@ class SchedaChiusura:
         self.per_giorno = valore == "Giorno"
         self.lbl_titolo_serate.configure(
             text="Riepilogo Giorni" if self.per_giorno else "Riepilogo Serate")
+        self.lbl_unita_giorni.configure(text="giorni" if self.per_giorno else "serate")
+        # la scelta resta anche alla prossima apertura del programma
+        self.cfg.set_criterio_chiusura("giorno" if self.per_giorno else "serata")
+        self.cfg.save()
         self._carica_chiusura(automatico=True)
+
+    def _applica_n_giorni(self, _evento=None):
+        """Conferma (Invio o uscita dalla casella) del numero di giorni da mostrare."""
+        testo = self.entry_n_giorni.get().strip()
+        attuale = self.cfg.giorni_chiusura
+        try:
+            n = int(testo)
+        except ValueError:
+            n = None
+        if n is None or not GIORNI_CHIUSURA_MIN <= n <= GIORNI_CHIUSURA_MAX:
+            # valore non valido: si torna a quello in uso
+            self.entry_n_giorni.delete(0, "end")
+            self.entry_n_giorni.insert(0, str(attuale))
+            if testo:
+                self.lbl_stato_chiusura.configure(
+                    text=f"Inserisci un numero da {GIORNI_CHIUSURA_MIN} a "
+                         f"{GIORNI_CHIUSURA_MAX}",
+                    text_color=PALETTE["amber"])
+            return
+        if n == attuale:
+            return
+        self.cfg.set_giorni_chiusura(n)
+        self.cfg.save()
+        self._carica_chiusura()
 
     def _carica_chiusura(self, automatico=False):
         if not automatico:
@@ -148,7 +197,8 @@ class SchedaChiusura:
 
     def _carica_chiusura_thread(self, automatico=False, per_giorno=True):
         try:
-            self.riepilogo_serate = fetch_riepilogo_serate(self.db_report, per_giorno)
+            self.riepilogo_serate = fetch_riepilogo_serate(
+                self.db_report, per_giorno, limite=self.cfg.giorni_chiusura)
             if automatico:
                 self.after(0, self._allinea_serata_recente)
             self.after(0, self._render_serate)

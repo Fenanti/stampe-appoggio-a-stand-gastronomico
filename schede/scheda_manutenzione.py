@@ -6,8 +6,9 @@ from tkinter import messagebox
 
 import customtkinter as ctk
 
-from logger import log
+from logger import is_attivo, log
 from percorsi import SAGRA_DIR
+from prestazioni import misura_chiusura
 from tema import PALETTE
 
 
@@ -84,6 +85,25 @@ class SchedaManutenzione:
             text_color=PALETTE["muted"], wraplength=600, justify="left")
         self.lbl_avviso_pulizia.pack(anchor="w", padx=(26, 0))
         self._aggiorna_avviso_pulizia()
+
+        ctk.CTkFrame(tab, height=2, fg_color=PALETTE["line"]).pack(fill="x", pady=(10, 6))
+        ctk.CTkLabel(tab, text="Diagnostica prestazioni",
+                     font=self._f("h3", size=11, weight="bold"),
+                     text_color=PALETTE["blue"]).pack(anchor="w")
+        riga_misura = ctk.CTkFrame(tab, fg_color="transparent")
+        riga_misura.pack(fill="x", pady=(2, 0))
+        self.btn_misura_tempi = ctk.CTkButton(
+            riga_misura, text="Misura tempi", width=170, height=32,
+            font=self._f("btn12", size=12, weight="bold"),
+            command=self._misura_tempi)
+        self.btn_misura_tempi.pack(side="left", padx=(0, 8))
+        self.lbl_misura = ctk.CTkLabel(
+            riga_misura,
+            text="Misura la scheda Chiusura sul periodo del filtro e scrive il "
+                 "risultato nel log. Non modifica il database.",
+            font=self._f("hint", size=10), text_color=PALETTE["muted"],
+            wraplength=430, justify="left")
+        self.lbl_misura.pack(side="left", fill="x", expand=True)
 
     def _aggiorna_avviso_pulizia(self):
         if self.var_anagrafiche.get():
@@ -225,3 +245,43 @@ class SchedaManutenzione:
         self.lbl_pulizia.configure(text=msg, text_color=colore)
         log(f"Pulizia database: {msg}")
         self._aggiorna_conteggio_sospesi()
+
+    def _misura_tempi(self):
+        if not is_attivo():
+            self.lbl_misura.configure(
+                text="Il log e' disattivato: attivalo in Configurazione, altrimenti "
+                     "i risultati non vengono salvati.",
+                text_color=PALETTE["red"])
+            return
+        pattern, _, _, _ = self._pattern_filtro()
+        self.btn_misura_tempi.configure(state="disabled", text="Misuro...")
+        self.lbl_misura.configure(
+            text="Misura in corso: con un database lento puo' richiedere qualche "
+                 "minuto. Intanto la scheda Chiusura resta in attesa.",
+            text_color=PALETTE["amber"])
+        threading.Thread(target=self._misura_tempi_thread,
+                         args=(pattern, self.per_giorno), daemon=True).start()
+
+    def _misura_tempi_thread(self, pattern, per_giorno):
+        try:
+            # connessione dedicata ai riepiloghi e un caricamento alla volta:
+            # il worker di stampa non viene toccato e i tempi non si sporcano
+            with self._lock_report:
+                esito = misura_chiusura(
+                    self.db_report, pattern, per_giorno,
+                    self._importo_coperto_cfg, self._importo_asporto_cfg)
+            msg = (f"{esito['periodo']}: a freddo {esito['freddo_s']:.2f} s, "
+                   f"in cache {esito['cache_s']:.2f} s ({esito['verdetto']}). "
+                   "Dettagli nel log, righe [misura tempi].")
+            livello = "ok" if esito["freddo_s"] < 5 else "attenzione"
+        except Exception:  # noqa: BLE001 - la GUI non deve morire
+            log(traceback.format_exc())
+            msg = "Misura non riuscita: vedi il log."
+            livello = "errore"
+        self.after(0, self._esito_misura, msg, livello)
+
+    def _esito_misura(self, msg, livello):
+        self.btn_misura_tempi.configure(state="normal", text="Misura tempi")
+        colore = {"ok": PALETTE["green"], "attenzione": PALETTE["amber"],
+                  "errore": PALETTE["red"]}[livello]
+        self.lbl_misura.configure(text=msg, text_color=colore)
