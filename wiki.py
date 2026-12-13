@@ -17,6 +17,7 @@ import customtkinter as ctk
 
 from logger import log
 from tema import PALETTE
+from versione import NOME_PRODOTTO
 
 NOME_FILE_MANUALE = "manuale.json"
 
@@ -90,7 +91,7 @@ class WikiWindow(ctk.CTkToplevel):
 
     def __init__(self, master):
         super().__init__(master)
-        self.title("Manuale d'uso · Talloncini Daemon")
+        self.title(f"Manuale d'uso · {NOME_PRODOTTO}")
         self.configure(fg_color=PALETTE["bg"])
         self.resizable(False, False)
         self.transient(master)
