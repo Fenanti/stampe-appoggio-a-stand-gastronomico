@@ -62,19 +62,40 @@ python -m pip install -r requirements.txt
 python main.py
 
 
-
-.
-├── main.py              # Entry point, icona, gestore errori fatale
-├── gui.py               # Interfaccia a schede (CustomTkinter)
-├── wiki.py              # Manuale d'uso navigabile 800x600
-├── tema.py              # Palette e tema condivisi
-├── worker.py            # Thread di polling sugli ordini
-├── ristampa.py          # Ristampa manuale di un ordine
-├── chiusura.py          # Totali serata, distinta articoli, layout di stampa
-├── stampante.py         # Dispatcher driver/raw, ESC/POS, elenco stampanti
-├── database.py          # Accesso SQLite/PostgreSQL e introspezione schema
-├── configurazione.py    # Lettura/scrittura INI thread-safe
-├── logger.py            # Diario su file con interruttore
-├── percorsi.py          # Percorsi di lavoro e risorse
+StampaTalloncini/
+├── .gitignore
+├── Licenza.md
+├── README.md
+├── build.ps1
+├── chiusura.py
+├── configurazione.py
+├── database.py
+├── diagnostica_schema.py
+├── favicon.ico
+├── gui.py
+├── logger.py
+├── main.py
+├── manuale.json
+├── misura_tempi.py
+├── percorsi.py
+├── prestazioni.py
+├── release.ps1
+├── release_eseguibile.ps1
 ├── requirements.txt
-└── favicon.ico
+├── ristampa.py
+├── rrelease.ps1
+├── splash_screen.jpg
+├── stampante.py
+├── tema.py
+├── versione.py
+├── versione.txt
+├── wiki.py
+├── worker.py
+└── schede/
+    ├── __init__.py
+    ├── scheda_articoli.py
+    ├── scheda_chiusura.py
+    ├── scheda_configurazione.py
+    ├── scheda_manutenzione.py
+    ├── scheda_personalizzazione.py
+    └── scheda_ristampa.py
