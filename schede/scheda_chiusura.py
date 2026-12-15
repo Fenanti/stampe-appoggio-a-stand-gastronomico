@@ -642,7 +642,8 @@ class SchedaChiusura:
                 cauzioni=dati.cauzioni,
                 omaggi=dati.omaggi, ordini_omaggio=dati.ordini_omaggio,
                 pagamenti=dati.pagamenti,
-                note_personalizzate=self.cfg.note_stampa)
+                note_personalizzate=self.cfg.note_stampa,
+                nome_sagra=getattr(self.cfg, "nome_sagra", ""))
             stampa_testo(self.cfg.modalita_stampa, self.cfg.stampante, layout)
             self.after(0, lambda: self.lbl_stato_chiusura.configure(
                 text=f"Stampa inviata · incasso EUR {dati.totale:.2f}",

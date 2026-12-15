@@ -1,4 +1,4 @@
-"""Scheda Configurazione: stampante, modalita', interruttori, fallback prezzi."""
+"""Scheda Configurazione: stampante, modalita', interruttori, filtro cassa, fallback."""
 import threading
 import traceback
 
@@ -7,6 +7,8 @@ import customtkinter as ctk
 from logger import log, set_attivo
 from stampante import elenco_stampanti, stampa_talloncino
 from tema import PALETTE
+
+CASSE_TUTTE = "(tutte le casse)"
 
 
 class SchedaConfigurazione:
@@ -57,14 +59,31 @@ class SchedaConfigurazione:
                         variable=self.var_cassa_veloce,
                         command=self._salva_cassa_live).pack(anchor="w", pady=4)
 
+        # Interruttore talloncini + filtro cassa sulla stessa riga.
+        riga_tall = ctk.CTkFrame(tab, fg_color="transparent")
+        riga_tall.pack(fill="x", pady=4)
         self.var_talloncini = ctk.BooleanVar(value=self.cfg.talloncini_attivi)
-        ctk.CTkCheckBox(tab, text="Abilita stampa talloncini (uno per pezzo)",
+        ctk.CTkCheckBox(riga_tall, text="Abilita stampa talloncini (uno per pezzo)",
                         variable=self.var_talloncini,
-                        command=self._salva_talloncini_live).pack(anchor="w", pady=4)
+                        command=self._salva_talloncini_live).pack(side="left")
+        ctk.CTkLabel(riga_tall, text="Cassa:",
+                     font=self._f("sottotitolo", size=11)).pack(side="left", padx=(16, 6))
+        self.combo_cassa = ctk.CTkComboBox(riga_tall, values=self._valori_cassa(),
+                                           width=180, height=30,
+                                           font=self._f("chip", size=11),
+                                           command=self._salva_cassa_filtro_live)
+        self.combo_cassa.set(self.cfg.cassa_filtro or CASSE_TUTTE)
+        self.combo_cassa.pack(side="left")
+        ctk.CTkButton(riga_tall, text="Aggiorna casse", width=110, height=30,
+                      fg_color=PALETTE["overlay"], hover_color=PALETTE["amber_deep"],
+                      text_color=PALETTE["paper"], font=self._f("chip", size=11),
+                      command=self._aggiorna_casse).pack(side="left", padx=(6, 0))
         ctk.CTkLabel(tab, text="Disattivando, il demone intercetta gli ordini ma non "
-                               "stampa. Utile per pause o malfunzionamenti stampante.",
+                               "stampa. Il filtro cassa limita la stampa automatica agli "
+                               "ordini di quella cassa; '(tutte le casse)' non filtra. "
+                               "Default letto da sagra.ini (chiave cassa).",
                      font=self._f("hint", size=10), text_color=PALETTE["muted"],
-                     wraplength=600, justify="left").pack(anchor="w", padx=(26, 0))
+                     wraplength=640, justify="left").pack(anchor="w", padx=(26, 0))
 
         self.var_log = ctk.BooleanVar(value=self.cfg.log_attivo)
         ctk.CTkCheckBox(tab, text="Produci il file di log (talloncini_daemon.log)",
@@ -95,6 +114,39 @@ class SchedaConfigurazione:
                      font=self._f("hint", size=10), text_color=PALETTE["muted"],
                      wraplength=300, justify="left").pack(side="left", padx=8)
 
+    # ------------------------- filtro cassa -------------------------
+    def _casse_disponibili(self):
+        reali = self.db.colonne_reali("ordini")
+        if "cassa" not in reali:
+            return []
+        col = self.db.quot(reali["cassa"])
+        try:
+            righe = self.db.query(
+                f"SELECT DISTINCT TRIM({col}) AS cassa FROM ordini "
+                f"WHERE {col} IS NOT NULL AND TRIM({col}) <> '' ORDER BY 1")
+            return [str(r["cassa"]) for r in righe]
+        except Exception:  # noqa: BLE001 - l'elenco e' cosmetico
+            log(traceback.format_exc())
+            return []
+
+    def _valori_cassa(self):
+        casse = self._casse_disponibili()
+        attuale = self.cfg.cassa_filtro
+        if attuale and attuale not in casse:
+            casse = [attuale] + casse
+        return [CASSE_TUTTE] + casse
+
+    def _aggiorna_casse(self):
+        self.combo_cassa.configure(values=self._valori_cassa())
+        self.combo_cassa.set(self.cfg.cassa_filtro or CASSE_TUTTE)
+
+    def _salva_cassa_filtro_live(self, scelta):
+        valore = "" if scelta == CASSE_TUTTE else scelta.strip()
+        self.cfg.set_cassa_filtro(valore)
+        self.cfg.save()
+        log(f"Filtro cassa: {valore or '(tutte le casse)'}")
+
+    # ------------------------- resto invariato -------------------------
     def _salva_importo_coperto(self):
         try:
             valore = float(self.entry_importo_coperto.get().strip().replace(",", "."))
@@ -166,7 +218,7 @@ class SchedaConfigurazione:
     def _test_stampa_thread(self, modalita, stampante):
         try:
             stampa_talloncino(modalita, stampante, "TEST STAMPANTE", 0,
-                    nome_sagra=self.cfg.nome_sagra)
+                              nome_sagra=getattr(self.cfg, "nome_sagra", ""))
             log(f"Stampa di test inviata a {stampante} [{modalita}]")
         except Exception:  # noqa: BLE001 - la GUI non deve morire
             log("Errore durante la stampa di test:")

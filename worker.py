@@ -1,8 +1,10 @@
 """Thread in background: intercetta i nuovi ordini e stampa i talloncini.
 
-L'ID avanza solo a ordine stampato per intero; dopo un fallimento si riprende
-dal pezzo successivo (niente duplicati). Polling adattivo a cassa muta.
-Il talloncino porta nome sagra (se configurato) e la data reale dell'ordine.
+Filtro cassa: se cfg.cassa_filtro e' valorizzato, si stampano solo gli ordini
+la cui colonna 'cassa' coincide; vuoto = tutte le casse. Il filtro vale per la
+stampa automatica; la ristampa manuale resta esplicita e non filtrata.
+L'ID avanza solo a ordine stampato per intero (o saltato legittimamente).
+Polling adattivo a cassa muta. Identificatori SQL solo dallo schema.
 """
 import threading
 import time
@@ -25,6 +27,8 @@ class Worker(threading.Thread):
         self.config_precedente = None
         self.primo_giro = True
         self._ripresa = None
+        self._ha_cassa = True
+        self._cassa_avvisata = False
 
     def run(self):
         log("Worker avviato.")
@@ -50,6 +54,7 @@ class Worker(threading.Thread):
             self.cfg.modalita_stampa,
             tuple(sorted(self.cfg.articoli_ids)),
             self.cfg.ignora_cassa_veloce,
+            self.cfg.cassa_filtro,
         )
 
     def _max_ordine(self):
@@ -70,6 +75,13 @@ class Worker(threading.Thread):
         articoli_ids = self.cfg.articoli_ids
         if not self.tab or not self.cfg.stampante or not articoli_ids:
             return False
+
+        reali = self.db.colonne_reali("ordini")
+        self._ha_cassa = "cassa" in reali
+        cassa_sel = self.db.quot(reali["cassa"]) if self._ha_cassa else "NULL"
+        if self.cfg.cassa_filtro and not self._ha_cassa and not self._cassa_avvisata:
+            log("Filtro cassa impostato ma colonna 'cassa' assente: filtro ignorato.")
+            self._cassa_avvisata = True
 
         max_id = self._max_ordine()
         ultimo = self.cfg.get_ultimo_id()
@@ -108,13 +120,11 @@ class Worker(threading.Thread):
         ids_set = set(articoli_ids)
         descrizioni = set() if self.map["art"] else self._descrizioni_selezionate()
 
-        giorno_sql = self.db.giorno_sql("ordini", alias="ordini")
         for ordine in self.db.query(
-            f"SELECT id, progressivo, stampa_veloce, {giorno_sql} AS giorno "
+            f"SELECT id, progressivo, stampa_veloce, {cassa_sel} AS cassa "
             f"FROM ordini WHERE id > ? ORDER BY id",
             (ultimo,),
         ):
-        
             if not self.processa(ordine, descrizioni, ids_set):
                 log(f"Ordine {ordine['progressivo']} non avanzato: stampa non "
                     f"riuscita, riprovo al prossimo giro.")
@@ -129,6 +139,13 @@ class Worker(threading.Thread):
             return True
         if ordine["stampa_veloce"] and self.cfg.ignora_cassa_veloce:
             return True
+        # Filtro cassa: vuoto = tutte; se la colonna manca non si filtra.
+        filtro = (getattr(self.cfg, "cassa_filtro", "") or "").strip()
+        if filtro and self._ha_cassa:
+            grezzo = ordine["cassa"]
+            valore = str(grezzo).strip() if grezzo is not None else ""
+            if valore != filtro:
+                return True
         if ids_set is None:
             ids_set = set(self.cfg.articoli_ids)
 
@@ -165,7 +182,7 @@ class Worker(threading.Thread):
                         r["d"],
                         ordine["progressivo"],
                         nome_sagra=getattr(self.cfg, "nome_sagra", ""),
-                        data=ordine.get("giorno", ""),
+                        data=ordine.get("giorno", "") if hasattr(ordine, "get") else "",
                     )
                 except Exception:  # noqa: BLE001 - il pezzo fallito si riprende
                     log(traceback.format_exc())

@@ -69,7 +69,7 @@ class SchedaManutenzione:
             tab,
             text="Cancella TUTTI i movimenti: ordini, righe, articoli venduti, "
                  "sospesi e totali per serata, azzerando i progressivi. Su SQLite "
-                 "viene prima creato un backup automatico in C:\\sagra.",
+                 "viene prima creato un backup automatico in C:\\sagra\\backups.",
             font=self._f("hint", size=10), text_color=PALETTE["muted"],
             wraplength=600, justify="left").pack(anchor="w", padx=(2, 0))
 
@@ -195,8 +195,13 @@ class SchedaManutenzione:
         backup_ok = False
         percorso_backup = ""
         if self.db.backend == "sqlite":
+            cartella_backup = SAGRA_DIR / "backups"
+            try:
+                cartella_backup.mkdir(parents=True, exist_ok=True)
+            except OSError as err:
+                log(f"Cartella backup non creabile ({cartella_backup}): {err}")
             percorso_backup = str(
-                SAGRA_DIR / f"backup_movimenti_{time.strftime('%Y%m%d_%H%M%S')}.db")
+                cartella_backup / f"backup_movimenti_{time.strftime('%Y%m%d_%H%M%S')}.db")
             backup_ok = self.db.backup_sqlite_su(percorso_backup)
 
         if self.db.backend == "sqlite":

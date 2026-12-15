@@ -1,18 +1,11 @@
 r"""Lettura e scrittura di talloncini_daemon.ini, thread-safe.
 
-La URL del database arriva da C:\sagra\sagra.ini, chiave database_url:
-il gestionale resta la fonte autorevole e il demone la segue a ogni avvio.
+La URL del database arriva da C:\sagra\sagra.ini, chiave database_url.
+Il filtro cassa nasce dalla chiave 'cassa' di sagra.ini (default), poi vive
+nel nostro INI: l'operatore puo' cambiarlo o svuotarlo (vuoto = tutte le casse).
+Il nome sagra vive in [stampa] nome_sagra: vuota = nessuna intestazione.
 Le note di fine scontrino sono salvate come stringa unica con '\n' escapati.
-I campi importo_coperto e importo_asporto servono solo come FALLBACK se la
-tabella 'configurazione' del gestionale non esiste o non ha quei valori.
-
-Persistenza: le modifiche di servizio (ultimo_id a ogni ordine) NON scrivono
-il file a ogni chiamata: marciano lo stato come sporco e un thread di flush
-lo scrive al massimo ogni FLUSH_INTERVALLO secondi. Le azioni dell'operatore
-(save()) scrivono subito. Il compromesso e' dichiarato: in caso di crash
-dentro la finestra di flush si perde al piu' FLUSH_INTERVALLO secondi di
-avanzamento, e al riavvio quegli ordini vengono ristampati; in cambio il
-disco non viene battuto a ogni singolo talloncino.
+Persistenza: ultimo_id e' debounced (flush ogni FLUSH_INTERVALLO); save() scrive subito.
 """
 import atexit
 import configparser
@@ -22,13 +15,10 @@ from logger import log, set_attivo
 from percorsi import CONFIG_FILE, SAGRA_INI
 
 _INTESTAZIONE = "; Configurazione Talloncini Daemon - modificabile anche a mano\n"
-
 _URL_FALLBACK = r"sqlite:///c:\sagra\database.db"
 
-# Secondi massimi fra una modifica di servizio e la scrittura su disco.
 FLUSH_INTERVALLO = 2.0
 
-# Scheda Chiusura: quanti giorni/serate mostrare nell'elenco e quale criterio.
 GIORNI_CHIUSURA_DEFAULT = 8
 GIORNI_CHIUSURA_MIN = 1
 GIORNI_CHIUSURA_MAX = 100
@@ -45,7 +35,6 @@ _VALORI_DEFAULT = {
         "talloncini_attivi": "true",
         "importo_coperto": "0",
         "importo_asporto": "0",
-        "stampa": {"note_fine_scontrino": "", "nome_sagra": ""},
     },
     "stampa": {"note_fine_scontrino": "", "nome_sagra": ""},
     "chiusura": {
@@ -56,8 +45,8 @@ _VALORI_DEFAULT = {
 }
 
 
-def leggi_url_sagra_ini() -> str:
-    """Estrae database_url da sagra.ini (chiave esatta, commenti ignorati)."""
+def _leggi_chiave_sagra_ini(chiave: str) -> str:
+    """Valore di una chiave di sagra.ini (commenti ignorati), o stringa vuota."""
     if not SAGRA_INI.exists():
         return ""
     try:
@@ -69,10 +58,19 @@ def leggi_url_sagra_ini() -> str:
         riga = riga.strip()
         if not riga or riga.startswith(("#", ";")) or "=" not in riga:
             continue
-        chiave, valore = riga.split("=", 1)
-        if chiave.strip().lower() == "database_url":
-            return valore.strip().strip('"').strip("'")
+        k, v = riga.split("=", 1)
+        if k.strip().lower() == chiave:
+            return v.strip().strip('"').strip("'")
     return ""
+
+
+def leggi_url_sagra_ini() -> str:
+    return _leggi_chiave_sagra_ini("database_url")
+
+
+def leggi_cassa_sagra_ini() -> str:
+    """La cassa di questa postazione, come la dichiara il gestionale."""
+    return _leggi_chiave_sagra_ini("cassa")
 
 
 class Config:
@@ -85,7 +83,6 @@ class Config:
         self.cp.read_dict(_VALORI_DEFAULT)
         if CONFIG_FILE.exists():
             self.cp.read(CONFIG_FILE, encoding="utf-8")
-
         if "modalita" not in self.cp["stampante"]:
             self.cp["stampante"]["modalita"] = "driver"
         for sezione, chiave, valore in (
@@ -103,11 +100,13 @@ class Config:
             self.cp["stampa"]["note_fine_scontrino"] = ""
         if "nome_sagra" not in self.cp["stampa"]:
             self.cp["stampa"]["nome_sagra"] = ""
-
+        # Filtro cassa: al primo avvio si semina da sagra.ini; dopo, quello
+        # che c'e' nel nostro INI vince (anche se vuoto = tutte le casse).
+        if "cassa_filtro" not in self.cp["opzioni"]:
+            self.cp["opzioni"]["cassa_filtro"] = leggi_cassa_sagra_ini()
         self._articoli_ids_cache = self._parse_articoli_ids()
         self._allinea_url()
         set_attivo(self.log_attivo)
-
         self._flusher = threading.Thread(
             target=self._flush_loop, daemon=True, name="config-flush")
         self._flusher.start()
@@ -124,7 +123,6 @@ class Config:
             self.flush()
 
     def flush(self):
-        """Scrive su disco se c'e' qualcosa di sporco; altrimenti non fa nulla."""
         with self._flush_lock:
             if not self._dirty:
                 return
@@ -132,13 +130,11 @@ class Config:
             self._scrivi()
 
     def save(self):
-        """Scrittura immediata: per le azioni dell'operatore, non per il servizio."""
         with self._flush_lock:
             self._dirty = False
             self._scrivi()
 
     def chiudi(self):
-        """Ferma il flusher e scarica lo stato: da chiamare allo shutdown."""
         self._stop.set()
         self.flush()
 
@@ -202,19 +198,24 @@ class Config:
             return float(self.cp["opzioni"].get("importo_asporto", "0") or 0)
 
     @property
-    def note_stampa(self) -> str:
-        with self.lock:
-            return self.cp["stampa"].get("note_fine_scontrino", "").replace("\\n", "\n")
-    
-    @property
     def nome_sagra(self) -> str:
         """Intestazione del talloncino: vuota = nessuna riga di intestazione."""
         with self.lock:
             return self.cp["stampa"].get("nome_sagra", "").strip()
 
     @property
+    def cassa_filtro(self) -> str:
+        """Nome cassa da stampare; stringa vuota = tutte le casse."""
+        with self.lock:
+            return self.cp["opzioni"].get("cassa_filtro", "").strip()
+
+    @property
+    def note_stampa(self) -> str:
+        with self.lock:
+            return self.cp["stampa"].get("note_fine_scontrino", "").replace("\\n", "\n")
+
+    @property
     def giorni_chiusura(self) -> int:
-        """Giorni/serate da caricare nella scheda Chiusura (1-100, default 8)."""
         with self.lock:
             grezzo = self.cp["chiusura"].get("giorni_da_caricare", "")
         try:
@@ -227,7 +228,6 @@ class Config:
 
     @property
     def criterio_chiusura(self) -> str:
-        """'giorno' o 'serata' (default serata): l'ultima scelta dell'operatore."""
         with self.lock:
             grezzo = self.cp["chiusura"].get("criterio", "")
         grezzo = str(grezzo).strip().lower()
@@ -259,7 +259,6 @@ class Config:
 
     # ------------------------- scrittura -------------------------
     def set_ultimo_id(self, valore):
-        """Avanzamento di servizio: sporco + flush differito, non scrittura immediata."""
         with self.lock:
             self.cp["stato"]["ultimo_id"] = str(valore)
             self._dirty = True
@@ -292,13 +291,17 @@ class Config:
         with self.lock:
             self.cp["opzioni"]["importo_asporto"] = f"{float(valore):.2f}"
 
-    def set_note_stampa(self, testo: str):
-        with self.lock:
-            self.cp["stampa"]["note_fine_scontrino"] = testo.replace("\n", "\\n")
-
     def set_nome_sagra(self, testo: str):
         with self.lock:
             self.cp["stampa"]["nome_sagra"] = str(testo).strip()
+
+    def set_cassa_filtro(self, valore):
+        with self.lock:
+            self.cp["opzioni"]["cassa_filtro"] = str(valore).strip()
+
+    def set_note_stampa(self, testo: str):
+        with self.lock:
+            self.cp["stampa"]["note_fine_scontrino"] = testo.replace("\n", "\\n")
 
     def set_giorni_chiusura(self, n):
         n = int(n)

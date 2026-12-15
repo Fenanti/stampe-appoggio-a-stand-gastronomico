@@ -786,6 +786,7 @@ def costruisci_layout_stampa(
     importo_coperti_omaggio: float = 0.0,
     pagamenti: list | None = None,
     note_personalizzate: str = "",
+    nome_sagra: str = "",
 ) -> str:
     """Testo per termica, tre colonne fisse: DESCRIZIONE | QTA | TOTALE."""
     larghezza = max(24, int(larghezza))
@@ -841,6 +842,7 @@ def costruisci_layout_stampa(
     )
 
     out = [
+        centra(nome_sagra) if nome_sagra else "",
         linea_piena,
         centra(titolo),
         linea_piena,
