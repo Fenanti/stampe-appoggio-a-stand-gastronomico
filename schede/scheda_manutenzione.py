@@ -177,7 +177,87 @@ class SchedaManutenzione:
         self.lbl_sospesi.configure(text=msg, text_color=colore)
         log(f"Sospesi: {msg}")
 
+    def _verifica_password_pulizia(self) -> bool:
+        """Gate prima della pulizia: True se si puo' procedere.
+
+        Salta (True) se GSG non ha una password da verificare; altrimenti
+        chiede l'input e confronta case-sensitive, come fa il gestionale.
+        """
+        attesa = self.db.pwd_amministratore()
+        if not attesa:  # None (non recuperabile) o "" (non impostata): salta
+            return True
+        return self._chiedi_password(attesa)
+
+    def _chiedi_password(self, attesa: str) -> bool:
+        """Finestra modale con input mascherato; True se la password coincide."""
+        esito = {"ok": False}
+        win = ctk.CTkToplevel(self)
+        win.title("Conferma password amministratore")
+        win.resizable(False, False)
+        win.transient(self)
+        win.configure(fg_color=PALETTE["bg"])
+
+        corpo = ctk.CTkFrame(win, fg_color="transparent")
+        corpo.pack(fill="both", expand=True, padx=18, pady=14)
+        ctk.CTkLabel(
+            corpo, text="Pulizia database protetta da password",
+            font=self._f("h1", size=14, weight="bold"),
+            text_color=PALETTE["amber"]).pack(anchor="w", pady=(0, 6))
+        ctk.CTkLabel(
+            corpo, text="Inserisci la password amministratore di Gestione Stand "
+                        "Gastronomico per procedere. L'operazione e' irreversibile.",
+            font=self._f("sottotitolo", size=11), text_color=PALETTE["paper"],
+            wraplength=360, justify="left").pack(anchor="w", pady=(0, 10))
+
+        entry = ctk.CTkEntry(corpo, width=320, height=34, show="*",
+                             placeholder_text="password",
+                             font=self._f("chip", size=12))
+        entry.pack(anchor="w", pady=(0, 6))
+        lbl_errore = ctk.CTkLabel(corpo, text="", font=self._f("hint", size=10),
+                                  text_color=PALETTE["red"], anchor="w")
+        lbl_errore.pack(anchor="w")
+
+        bottoni = ctk.CTkFrame(corpo, fg_color="transparent")
+        bottoni.pack(fill="x", pady=(12, 0))
+
+        def conferma(_e=None):
+            if entry.get() == attesa:
+                esito["ok"] = True
+                log("Pulizia autorizzata con password amministratore.")
+                win.destroy()
+            else:
+                log("Tentativo pulizia con password errata: bloccato.")
+                lbl_errore.configure(text="Password non corretta.")
+                entry.delete(0, "end")
+
+        def annulla():
+            log("Pulizia annullata alla richiesta password.")
+            win.destroy()
+
+        ctk.CTkButton(bottoni, text="Conferma", width=120, height=32,
+                      fg_color=PALETTE["green"], text_color=PALETTE["ink"],
+                      font=self._f("btn12", size=12, weight="bold"),
+                      command=conferma).pack(side="right", padx=(8, 0))
+        ctk.CTkButton(bottoni, text="Annulla", width=100, height=32,
+                      fg_color=PALETTE["overlay"], text_color=PALETTE["paper"],
+                      font=self._f("chip", size=11),
+                      command=annulla).pack(side="right")
+
+        entry.bind("<Return>", conferma)
+        win.bind("<Escape>", lambda e: annulla())
+        win.protocol("WM_DELETE_WINDOW", annulla)
+        win.update_idletasks()
+        x = self.winfo_rootx() + max(0, (self.winfo_width() - 420) // 2)
+        y = self.winfo_rooty() + max(0, (self.winfo_height() - 200) // 2)
+        win.geometry(f"420x220+{x}+{y}")
+        entry.focus_set()
+        win.after(80, win.grab_set)
+        win.wait_window()
+        return esito["ok"]
+
     def _pulisci_database(self):
+        if not self._verifica_password_pulizia():
+            return
         anagrafiche = self.var_anagrafiche.get()
         testo = ("Stai per cancellare TUTTI i movimenti del database:\n"
                  "ordini, righe, articoli venduti, sospesi e totali per serata.\n")

@@ -68,6 +68,22 @@ TABELLE_ANAGRAFICHE = (
     "tipo_pagamenti",
 )
 
+def _decodifica_pwd(testo: str) -> str:
+    """Valore della colonna pwd -> stringa in chiaro.
+
+    GSG salva la password in esadecimale (es. 706c75746172636f = plutarco).
+    Se il testo e' hex valido lo decodifichiamo; se non lo e' (lunghezza
+    dispari, caratteri non hex, byte non utf-8) lo trattiamo come stringa in
+    chiaro: cosi' un impianto che salva la pwd in chiaro resta confrontabile.
+    """
+    pulito = testo.replace(" ", "")
+    if (pulito and len(pulito) % 2 == 0
+            and all(c in "0123456789abcdefABCDEF" for c in pulito)):
+        try:
+            return bytes.fromhex(pulito).decode("utf-8")
+        except UnicodeDecodeError:
+            return testo
+    return testo
 
 class DB:
     """Stessa interfaccia query()/esegui() per entrambi i backend."""
@@ -333,6 +349,33 @@ class DB:
             dst.close()
 
     # ------------------------- manutenzione -------------------------
+    def pwd_amministratore(self):
+        """Password amministratore di GSG, decodificata; None se non recuperabile.
+
+        Ritorna None se la tabella/colonna manca o la lettura fallisce (in quel
+        caso chi chiama salta la verifica); ritorna stringa vuota se GSG non ha
+        impostato una password; altrimenti la password in chiaro.
+        """
+        reali = self.colonne_reali("configurazione")
+        if "pwd" not in reali:
+            log("Verifica password saltata: colonna 'pwd' non presente in "
+                "'configurazione'.")
+            return None
+        col = self.quot(reali["pwd"])
+        try:
+            righe = self.query(f"SELECT {col} AS pwd FROM configurazione LIMIT 1")
+        except Exception as err:  # noqa: BLE001 - non si blocca la pulizia
+            log(f"Lettura password amministratore non riuscita: {err}")
+            return None
+        if not righe:
+            return None
+        grezzo = righe[0]["pwd"]
+        testo = str(grezzo).strip() if grezzo is not None else ""
+        if not testo:
+            log("Password amministratore non impostata: pulizia senza richiesta.")
+            return ""
+        return _decodifica_pwd(testo)
+
     def _azzera_progressivo(self, nome: str) -> bool:
         """Azzera il contatore della tabella, per ciascun motore.
 
