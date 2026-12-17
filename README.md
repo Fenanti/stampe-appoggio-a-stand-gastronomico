@@ -1,54 +1,68 @@
-# Stampe Appoggio a Stand Gastronomico
+# Talloncini & Chiusura — stampe d'appoggio per stand gastronomici
 
-**Talloncini Daemon** — un pezzo, uno scontrino.
+Programma Windows che affianca **Gestione Stand Gastronomico (GSG)** e fa due cose:
 
-Programma Windows che affianca [Gestione Stand Gastronomico](https://www.gestionestandgastronomico.it/)
-e stampa **un talloncino separato per ogni pezzo** degli articoli selezionati.
-Dieci birre ordinate insieme diventano dieci talloncini tagliati, non una riga
-cumulativa da contare al volo mentre si spillano le birre.
+- **Talloncini singoli**: quando la cassa salva un ordine, esce un talloncino
+  separato per ogni pezzo degli articoli selezionati. Dieci birre ordinate
+  insieme diventano dieci talloncini tagliati, non una riga cumulativa da
+  contare al volo mentre si spillano le birre.
+- **Riepilogo di chiusura**: incasso, numero ordini, distinta articoli per
+  categoria, coperti, asporto, cauzioni, pagamenti e omaggi del periodo scelto,
+  con stampa del riepilogo su termica 80 mm (32 colonne su 58 mm).
 
-Include anche il **riepilogo di chiusura serata** (totale incassato, numero ordini,
-distinta articoli venduti) con stampa su termica 80 mm.
-
----
-
-## Funzionalità
+## Le sei schede
 
 | Scheda | Cosa fa |
-|---|---|
-| **Ristampa** *(predefinita all'avvio)* | Rigenera i talloncini di un ordine già emesso, con scorciatoie sugli ordini recenti e storico delle ristampe |
-| **Chiusura** | Totali di serata e distinta articoli, con caricamento automatico all'avvio e filtro per giorno/mese/anno |
-| **Stampante** | Selezione stampante, modalità di stampa e tre interruttori di servizio |
-| **Articoli** | Selezione degli articoli da spacchettare, con pre-selezione dal reparto di appoggio e filtro di ricerca |
+| --- | --- |
+| **Chiusura** _(predefinita all'avvio)_ | Totali e distinta del periodo, con caricamento automatico. Criterio Giorno/Serata memorizzato, casella `Mostra N` (1–100) e filtri **Cassa** / **Area** letti dal database (vuoti = nessun filtro). |
+| **Ristampa** | Rigenera i talloncini di un ordine già emesso, con scorciatoie sugli ordini recenti, storico delle ristampe e campo **Nome Sagra**. |
+| **Articoli** | Decide quali articoli generare i talloncini, con pre-selezione dal reparto di appoggio e filtro di ricerca. |
+| **Configurazione** | Stampante, modalità di stampa, interruttori di servizio, filtro cassa per la stampa automatica, prezzi di fallback per coperto e asporto. |
+| **Personalizzazione** | Testo libero (max 5 righe) stampato in coda allo scontrino di chiusura. |
+| **Manutenzione** | Svuota ordini sospesi; pulizia completa dei movimenti con backup e doppia conferma, protetta dalla password amministratore di GSG se impostata; **Misura tempi** per la diagnostica prestazioni. |
 
-### Caratteristiche
+## Caratteristiche
 
-- **Doppio backend database**: SQLite (locale/NAS) e PostgreSQL (multicassa in rete),
-  rilevato automaticamente dalla URL. Al primo avvio la URL viene ereditata da `sagra.ini`.
-- **Doppia modalità di stampa**:
-  - `driver` — job Windows renderizzato dal driver, compatibile con qualsiasi stampante;
-  - `raw` — byte ESC/POS puri con taglio taglierina garantito sulle termiche.
-- **Auto-rilevamento dello schema**: individua la tabella righe ordine e, in assenza
-  della chiave verso gli articoli, confronta le descrizioni (con ripiego sulla
-  descrizione base per le pietanze con ingredienti).
+- **Doppio backend database**: SQLite (locale/NAS) e PostgreSQL (multicassa in
+  rete), rilevato automaticamente dalla URL. Al primo avvio la URL viene
+  ereditata da `C:\sagra\sagra.ini` (chiave `database_url`).
+- **Doppia modalità di stampa**: `driver` (job Windows renderizzato dal driver,
+  compatibile con qualsiasi stampante) e `raw` (byte ESC/POS puri, taglio
+  taglierina garantito sulle termiche).
+- **Talloncino leggibile in un secondo**: nome articolo in carattere doppio,
+  `1 PZ`, numero scontrino e data reale dell'ordine. Con **Nome Sagra**
+  compilato, il nome compare in testa; vuoto = nessuna intestazione.
+- **Chiusura fedele al gestionale**: incasso al netto del resto; omaggi esclusi
+  dall'incasso ma elencati in una sezione a parte con i totali letti dal
+  database; riconciliazione distinta + coperti + asporto + cauzioni = incasso.
+- **Filtri di chiusura**: Giorno/Serata, `Mostra N`, Cassa e Area. I filtri
+  Cassa/Area filtrano card, distinta, incasso e stampa; vuoti = ignorati.
+- **Filtro cassa per la stampa automatica**: tendina in Configurazione, default
+  letto da `sagra.ini` (chiave `cassa`); vuoto = tutte le casse. La ristampa
+  manuale resta esplicita e non filtrata.
+- **Auto-rilevamento dello schema**: individua la tabella righe ordine e, in
+  assenza della chiave verso gli articoli, confronta le descrizioni (con
+  ripiego sulla descrizione base per le pietanze con ingredienti).
 - **Anti-raffica**: il salvataggio della configurazione e il primo avvio non
-  ristampano lo storico. Il demone si posiziona sull'ultimo ordine presente.
-- **Interruttori di servizio**: abilita/disabilita stampa talloncini, ignora cassa
-  veloce, produzione del file di log.
-- **Manuale integrato**: pulsante `?` in alto a destra (o `F1`), finestra 800×600 con
+  ristampano lo storico; il demone si posiziona sull'ultimo ordine presente.
+- **Manutenzione sicura**: pulizia protetta dalla password amministratore di
+  GSG (se impostata), backup SQLite coerente in `C:\sagra\backups`, doppia
+  conferma; `Misura tempi` misura il caricamento della Chiusura e scrive nel
+  diario (richiede log attivo, non modifica il database).
+- **Splash screen** all'avvio dell'eseguibile, che si chiude da solo quando la
+  finestra è pronta.
+- **Manuale integrato**: pulsante `?` in alto a destra (o `F1`), finestra con
   indice navigabile, ricerca full-text e blocchi copiabili.
-- **Reset automatico** dello stato se il database viene azzerato per una nuova sagra.
-- **Icona e tema dedicati**, palette calda pensata per l'ambiente di servizio.
-
----
+- **Reset automatico** dello stato se il database viene azzerato per una nuova
+  sagra. Icona e tema dedicati, palette calda pensata per l'ambiente di servizio.
 
 ## Requisiti
 
 - Windows 10 / 11
 - Python 3.10+ (solo per l'esecuzione da sorgente)
 - Database di Gestione Stand Gastronomico già inizializzato
-- Una stampante installata in Windows; per il taglio automatico serve una termica
-  con taglierina
+- Una stampante installata in Windows; per il taglio automatico serve una
+  termica con taglierina
 
 ## Installazione da sorgente
 
@@ -62,40 +76,18 @@ python -m pip install -r requirements.txt
 python main.py
 
 
+
+
 StampaTalloncini/
-├── .gitignore
-├── Licenza.md
-├── README.md
-├── build.ps1
-├── chiusura.py
-├── configurazione.py
-├── database.py
-├── diagnostica_schema.py
-├── favicon.ico
-├── gui.py
-├── logger.py
-├── main.py
-├── manuale.json
-├── misura_tempi.py
-├── percorsi.py
-├── prestazioni.py
-├── release.ps1
-├── release_eseguibile.ps1
-├── requirements.txt
-├── ristampa.py
-├── rrelease.ps1
-├── splash_screen.jpg
-├── stampante.py
-├── tema.py
-├── versione.py
-├── versione.txt
-├── wiki.py
-├── worker.py
+├── build.ps1 / release.ps1 / release_eseguibile.ps1
+├── main.py / gui.py / worker.py
+├── chiusura.py / ristampa.py / stampante.py
+├── database.py / configurazione.py / logger.py / percorsi.py
+├── prestazioni.py / misura_tempi.py / diagnostica_schema.py
+├── tema.py / versione.py / versione.txt / wiki.py
+├── manuale.json / favicon.ico / splash_screen.jpg
+├── requirements.txt / README.md / Licenza.md
 └── schede/
-    ├── __init__.py
-    ├── scheda_articoli.py
-    ├── scheda_chiusura.py
-    ├── scheda_configurazione.py
-    ├── scheda_manutenzione.py
-    ├── scheda_personalizzazione.py
-    └── scheda_ristampa.py
+    ├── scheda_chiusura.py / scheda_ristampa.py / scheda_articoli.py
+    ├── scheda_configurazione.py / scheda_personalizzazione.py
+    └── scheda_manutenzione.py
