@@ -256,20 +256,50 @@ def _metodi_pagamento(db: DB) -> list:
         return []
 
 
+def valori_distinti(db: DB, colonna: str) -> list:
+    # Valori distinti non vuoti di una colonna di 'ordini', per le tendine.
+    reali = db.colonne_reali("ordini")
+    if colonna not in reali:
+        return []
+    col = db.quot(reali[colonna])
+    try:
+        righe = db.query(
+            f"SELECT DISTINCT TRIM({col}) AS v FROM ordini "
+            f"WHERE {col} IS NOT NULL AND TRIM({col}) <> '' ORDER BY 1")
+        return [str(r["v"]) for r in righe]
+    except Exception as err:  # noqa: BLE001 - elenco cosmetico
+        log(f"Lettura valori distinti di '{colonna}' non riuscita: {err}")
+        return []
+
+
+def _cond_cassa_area(db: DB, cassa: str = "", area: str = "") -> tuple:
+    # (frammento SQL, parametri): vuoto = nessun filtro su quella colonna.
+    pezzi, params = [], []
+    reali = db.colonne_reali("ordini")
+    for valore, nome in ((cassa, "cassa"), (area, "area")):
+        if valore and nome in reali:
+            pezzi.append(f"o.{db.quot(reali[nome])} = ?")
+            params.append(valore)
+    return (" AND " + " AND ".join(pezzi) if pezzi else ""), tuple(params)
+
+
 def fetch_riepilogo_serate(db: DB, per_giorno: bool = True,
-                           limite: int = LIMITE_GIORNI) -> list[SerataRiepilogo]:
+                           limite: int = LIMITE_GIORNI,
+                           cassa: str = "", area: str = "") -> list[SerataRiepilogo]:
     chiave, sorgente = _chiave_data(db, per_giorno)
     netto = _expr_pagato(db)
     omaggio = cond_omaggio(db)
     limite = max(1, int(limite))
+    extra, extra_params = _cond_cassa_area(db, cassa, area)
     try:
         righe = db.query(
             f"SELECT {chiave} AS giornata, "
             f"SUM(CASE WHEN {omaggio} THEN 0 ELSE {netto} END) AS totale, "
             f"COUNT(*) AS ordini, "
             f"SUM(CASE WHEN {omaggio} THEN 1 ELSE 0 END) AS omaggi "
-            f"FROM ordini o WHERE {chiave} IS NOT NULL "
-            f"GROUP BY {chiave} ORDER BY giornata DESC LIMIT {limite}"
+            f"FROM ordini o WHERE {chiave} IS NOT NULL{extra} "
+            f"GROUP BY {chiave} ORDER BY giornata DESC LIMIT {limite}",
+            extra_params,
         )
     except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
         log(f"Errore caricamento giornate ({sorgente}): {err}")
@@ -286,22 +316,25 @@ def fetch_riepilogo_serate(db: DB, per_giorno: bool = True,
 
 
 def fetch_totale_periodo(db: DB, pattern: str = "",
-                         per_giorno: bool = True) -> float:
+                         per_giorno: bool = True,
+                         cassa: str = "", area: str = "") -> float:
     chiave, sorgente = _chiave_data(db, per_giorno)
     netto = _expr_pagato(db)
     omaggio = cond_omaggio(db)
     like_pattern = f"{pattern}%" if pattern else "%"
+    extra, ep = _cond_cassa_area(db, cassa, area)
     try:
         righe = db.query(
             f"SELECT SUM(CASE WHEN {omaggio} THEN 0 ELSE {netto} END) AS totale "
-            f"FROM ordini o WHERE {chiave} LIKE ?", (like_pattern,))
+            f"FROM ordini o WHERE {chiave} LIKE ?{extra}", (like_pattern, *ep))
         return float(righe[0]["totale"] or 0) if righe else 0.0
     except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
         log(f"Errore totale periodo ({sorgente}, {pattern}): {err}")
         return 0.0
 
 
-def fetch_coperti_periodo(db: DB, pattern: str = "", per_giorno: bool = True):
+def fetch_coperti_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
+                          cassa: str = "", area: str = ""):
     """(coperti paganti, importo coperti paganti o None, ordini omaggio,
     coperti omaggio, importo coperti omaggio).
 
@@ -313,6 +346,7 @@ def fetch_coperti_periodo(db: DB, pattern: str = "", per_giorno: bool = True):
     chiave, sorgente = _chiave_data(db, per_giorno)
     omaggio = cond_omaggio(db)
     like_pattern = f"{pattern}%" if pattern else "%"
+    extra, ep = _cond_cassa_area(db, cassa, area)
 
     col_num = _colonna_ordini(db, COLONNE_COPERTI_NUM)
     col_imp = _colonna_ordini(db, COLONNE_COPERTI_IMP)
@@ -339,7 +373,7 @@ def fetch_coperti_periodo(db: DB, pattern: str = "", per_giorno: bool = True):
             f"SUM(CASE WHEN {omaggio} THEN {expr_num} ELSE 0 END) AS coperti_omaggio, "
             f"SUM(CASE WHEN {omaggio} THEN {expr_imp_om} ELSE 0 END) "
             f"AS importo_coperti_omaggio "
-            f"FROM ordini o WHERE {chiave} LIKE ?", (like_pattern,))
+            f"FROM ordini o WHERE {chiave} LIKE ?{extra}", (like_pattern, *ep))
         if not righe:
             return 0, None, 0, 0, 0.0
         importo = righe[0]["importo"]
@@ -354,7 +388,8 @@ def fetch_coperti_periodo(db: DB, pattern: str = "", per_giorno: bool = True):
 
 
 def fetch_asporto_periodo(db: DB, pattern: str = "",
-                          per_giorno: bool = True) -> tuple:
+                          per_giorno: bool = True,
+                          cassa: str = "", area: str = "") -> tuple:
     """(ordini asporto paganti, importo asporto); (0, 0.0) se non rilevabile.
 
     Il conteggio usa la bandiera del gestionale quando esiste, cosi' un
@@ -369,6 +404,7 @@ def fetch_asporto_periodo(db: DB, pattern: str = "",
     omaggio = cond_omaggio(db)
     like_pattern = f"{pattern}%" if pattern else "%"
     expr_importo = f"COALESCE(o.{col_imp}, 0)" if col_imp else "0"
+    extra, ep = _cond_cassa_area(db, cassa, area)
     if flag is not None:
         expr_conteggio = f"CASE WHEN {flag} AND NOT {omaggio} THEN 1 ELSE 0 END"
     else:
@@ -378,7 +414,7 @@ def fetch_asporto_periodo(db: DB, pattern: str = "",
         righe = db.query(
             f"SELECT SUM({expr_conteggio}) AS ordini, "
             f"SUM(CASE WHEN {omaggio} THEN 0 ELSE {expr_importo} END) AS asporto "
-            f"FROM ordini o WHERE {chiave} LIKE ?", (like_pattern,))
+            f"FROM ordini o WHERE {chiave} LIKE ?{extra}", (like_pattern, *ep))
         if not righe:
             return 0, 0.0
         return int(righe[0]["ordini"] or 0), float(righe[0]["asporto"] or 0)
@@ -388,7 +424,8 @@ def fetch_asporto_periodo(db: DB, pattern: str = "",
 
 
 def fetch_asporto_omaggi_periodo(db: DB, pattern: str = "",
-                                 per_giorno: bool = True) -> tuple:
+                                 per_giorno: bool = True,
+                                 cassa: str = "", area: str = "") -> tuple:
     """(ordini omaggio da asporto, importo asporto omaggi, di norma 0).
 
     Senza bandiera asporto nel database non c'e' modo di distinguere un
@@ -403,12 +440,13 @@ def fetch_asporto_omaggi_periodo(db: DB, pattern: str = "",
     omaggio = cond_omaggio(db)
     like_pattern = f"{pattern}%" if pattern else "%"
     expr_importo = f"COALESCE(o.{col_imp}, 0)" if col_imp else "0"
+    extra, ep = _cond_cassa_area(db, cassa, area)
     try:
         righe = db.query(
             f"SELECT SUM(CASE WHEN {flag} AND {omaggio} THEN 1 ELSE 0 END) AS ordini, "
             f"SUM(CASE WHEN {omaggio} THEN {expr_importo} ELSE 0 END) "
             f"AS asporto_omaggi "
-            f"FROM ordini o WHERE {chiave} LIKE ?", (like_pattern,))
+            f"FROM ordini o WHERE {chiave} LIKE ?{extra}", (like_pattern, *ep))
         if not righe:
             return 0, 0.0
         return (int(righe[0]["ordini"] or 0),
@@ -419,17 +457,19 @@ def fetch_asporto_omaggi_periodo(db: DB, pattern: str = "",
 
 
 def fetch_cauzioni_periodo(db: DB, pattern: str = "",
-                           per_giorno: bool = True) -> float:
+                           per_giorno: bool = True,
+                           cassa: str = "", area: str = "") -> float:
     col = _colonna_ordini(db, COLONNE_CAUZIONI)
     if col is None:
         return 0.0
     chiave, sorgente = _chiave_data(db, per_giorno)
     omaggio = cond_omaggio(db)
     like_pattern = f"{pattern}%" if pattern else "%"
+    extra, ep = _cond_cassa_area(db, cassa, area)
     try:
         righe = db.query(
             f"SELECT SUM(CASE WHEN {omaggio} THEN 0 ELSE COALESCE(o.{col}, 0) END) "
-            f"AS cauzioni FROM ordini o WHERE {chiave} LIKE ?", (like_pattern,))
+            f"AS cauzioni FROM ordini o WHERE {chiave} LIKE ?{extra}", (like_pattern, *ep))
         return float(righe[0]["cauzioni"] or 0) if righe else 0.0
     except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
         log(f"Errore cauzioni periodo ({sorgente}, {pattern}): {err}")
@@ -437,7 +477,8 @@ def fetch_cauzioni_periodo(db: DB, pattern: str = "",
 
 
 def fetch_pagamenti_periodo(db: DB, pattern: str = "",
-                            per_giorno: bool = True) -> list:
+                            per_giorno: bool = True,
+                            cassa: str = "", area: str = "") -> list:
     """[(metodo, totale netto)] per gli ordini paganti, al netto del resto."""
     reali = db.colonne_reali("ordini")
     col_pag = next((reali[c] for c in COLONNE_PAGAMENTO_ORDINE if c in reali), None)
@@ -453,13 +494,14 @@ def fetch_pagamenti_periodo(db: DB, pattern: str = "",
     netto = _expr_pagato(db)
     omaggio = cond_omaggio(db)
     like_pattern = f"{pattern}%" if pattern else "%"
+    extra, ep = _cond_cassa_area(db, cassa, area)
 
     try:
         righe = db.query(
             f"SELECT COALESCE(TRIM(o.{db.quot(col_pag)}), '') AS metodo, "
             f"SUM(CASE WHEN {omaggio} THEN 0 ELSE {netto} END) AS totale "
-            f"FROM ordini o WHERE {chiave} LIKE ? GROUP BY 1",
-            (like_pattern,))
+            f"FROM ordini o WHERE {chiave} LIKE ?{extra} GROUP BY 1",
+            (like_pattern, *ep))
     except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
         log(f"Errore totali per pagamento ({sorgente}, {pattern}): {err}")
         return []
@@ -508,7 +550,8 @@ def _separa_omaggi(righe) -> tuple:
     return _righe_to_articoli(paganti), _righe_to_articoli(regalati)
 
 
-def _distinta_con_categorie(db: DB, chiave: str, like_pattern: str):
+def _distinta_con_categorie(db: DB, chiave: str, like_pattern: str,
+                            extra: str = "", ep: tuple = ()):
     """Distinta da righe_articoli, paganti e omaggi INSIEME (colonna is_omaggio).
 
     Il dettaglio righe viene ridotto a UN record per riga (con piu' articoli
@@ -539,7 +582,7 @@ def _distinta_con_categorie(db: DB, chiave: str, like_pattern: str):
         "WITH periodo AS ("
         f"  SELECT o.{o_id} AS id_ordine, "
         f"         CASE WHEN {omaggio} THEN 1 ELSE 0 END AS is_omaggio "
-        f"  FROM ordini o WHERE {chiave} LIKE ?"
+        f"  FROM ordini o WHERE {chiave} LIKE ?{extra}"
         "), righe_p AS ("
         f"  SELECT r.{r_id} AS id_riga, r.{r_desc} AS descrizione, "
         f"         r.{r_qta} AS quantita, {prezzo_sel}, pe.is_omaggio AS is_omaggio "
@@ -564,11 +607,12 @@ def _distinta_con_categorie(db: DB, chiave: str, like_pattern: str):
         "LEFT JOIN dettaglio d ON d.id_riga = p.id_riga AND d.rn = 1 "
         "GROUP BY 1, 2, 3 "
         "ORDER BY pos_cat ASC, categoria ASC, pos_art ASC, descrizione ASC",
-        (like_pattern,),
+        (like_pattern, *ep),
     )
 
 
-def _distinta_base(db: DB, chiave: str, like_pattern: str):
+def _distinta_base(db: DB, chiave: str, like_pattern: str,
+                   extra: str = "", ep: tuple = ()):
     """Ripiego sul listino articoli, paganti e omaggi insieme."""
     r_ord = db.col("righe", "id_ordine")
     r_desc = db.col("righe", "descrizione")
@@ -597,7 +641,7 @@ def _distinta_base(db: DB, chiave: str, like_pattern: str):
         "WITH periodo AS ("
         f"  SELECT o.{o_id} AS id_ordine, "
         f"         CASE WHEN {omaggio} THEN 1 ELSE 0 END AS is_omaggio "
-        f"  FROM ordini o WHERE {chiave} LIKE ?"
+        f"  FROM ordini o WHERE {chiave} LIKE ?{extra}"
         "), listino AS ("
         f"  SELECT {a_desc} AS descrizione, MIN({prezzo_listino}) AS prezzo, "
         f"         MIN({categoria}) AS categoria "
@@ -613,22 +657,24 @@ def _distinta_base(db: DB, chiave: str, like_pattern: str):
         f"LEFT JOIN listino l ON l.descrizione = r.{r_desc} "
         "GROUP BY 1, 2, 3 "
         "ORDER BY categoria ASC, descrizione ASC",
-        (like_pattern,),
+        (like_pattern, *ep),
     )
 
 
-def _distinta_periodo(db: DB, pattern: str, per_giorno: bool) -> tuple:
+def _distinta_periodo(db: DB, pattern: str, per_giorno: bool,
+                      cassa: str = "", area: str = "") -> tuple:
     """(articoli paganti, articoli omaggio) con UNA sola query pesante."""
     like_pattern = f"{pattern}%" if pattern else "%"
     chiave, _ = _chiave_data(db, per_giorno)
+    extra, ep = _cond_cassa_area(db, cassa, area)
     if db.colonne_reali("righe_articoli"):
         try:
             return _separa_omaggi(
-                _distinta_con_categorie(db, chiave, like_pattern))
+                _distinta_con_categorie(db, chiave, like_pattern, extra, ep))
         except Exception as err:  # noqa: BLE001 - si prova il ripiego
             log(f"Distinta da righe_articoli non riuscita, uso il listino: {err}")
     try:
-        return _separa_omaggi(_distinta_base(db, chiave, like_pattern))
+        return _separa_omaggi(_distinta_base(db, chiave, like_pattern, extra, ep))
     except Exception as err:  # noqa: BLE001 - la GUI deve restare viva
         log(f"Errore caricamento distinta: {err}")
         return [], []
@@ -644,7 +690,8 @@ def fetch_articoli_venduti(db: DB, pattern: str = "", per_giorno: bool = True,
     return regalati if omaggi else paganti
 
 
-def _impronta_periodo(db: DB, pattern: str, per_giorno: bool):
+def _impronta_periodo(db: DB, pattern: str, per_giorno: bool,
+                      cassa: str = "", area: str = ""):
     """Impronta leggera del periodo: se non cambia, la distinta e' ancora valida.
 
     Numero ordini, ultimo id, incasso netto e omaggi: una scansione di 'ordini'
@@ -655,12 +702,13 @@ def _impronta_periodo(db: DB, pattern: str, per_giorno: bool):
     netto = _expr_pagato(db)
     omaggio = cond_omaggio(db)
     like_pattern = f"{pattern}%" if pattern else "%"
+    extra, ep = _cond_cassa_area(db, cassa, area)
     try:
         r = db.query(
             f"SELECT COUNT(*) AS n, MAX(o.{o_id}) AS ultimo, "
             f"SUM(CASE WHEN {omaggio} THEN 0 ELSE {netto} END) AS tot, "
             f"SUM(CASE WHEN {omaggio} THEN 1 ELSE 0 END) AS om "
-            f"FROM ordini o WHERE {chiave} LIKE ?", (like_pattern,))[0]
+            f"FROM ordini o WHERE {chiave} LIKE ?{extra}", (like_pattern, *ep))[0]
         return (int(r["n"] or 0), r["ultimo"], round(float(r["tot"] or 0), 2),
                 int(r["om"] or 0))
     except Exception as err:  # noqa: BLE001 - senza impronta niente cache
@@ -669,17 +717,18 @@ def _impronta_periodo(db: DB, pattern: str, per_giorno: bool):
 
 
 def _distinta_con_cache(db: DB, pattern: str, per_giorno: bool,
-                        usa_cache: bool = True) -> tuple:
+                        usa_cache: bool = True,
+                        cassa: str = "", area: str = "") -> tuple:
     """(articoli, omaggi) dalla cache se il periodo non e' cambiato."""
-    impronta = _impronta_periodo(db, pattern, per_giorno) if usa_cache else None
-    chiave = (db.url, pattern, per_giorno)
+    impronta = _impronta_periodo(db, pattern, per_giorno, cassa, area) if usa_cache else None
+    chiave = (db.url, pattern, per_giorno, cassa, area)
     if impronta is not None:
         with _CACHE_LOCK:
             voce = _CACHE.get(chiave)
             if voce is not None and voce[0] == impronta:
                 _CACHE.move_to_end(chiave)
                 return voce[1], voce[2]
-    articoli, regalati = _distinta_periodo(db, pattern, per_giorno)
+    articoli, regalati = _distinta_periodo(db, pattern, per_giorno, cassa, area)
     if impronta is not None and (articoli or regalati):
         with _CACHE_LOCK:
             _CACHE[chiave] = (impronta, articoli, regalati)
@@ -692,14 +741,15 @@ def _distinta_con_cache(db: DB, pattern: str, per_giorno: bool,
 def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
                        importo_coperto_cfg: float = 0.0,
                        importo_asporto_cfg: float = 0.0,
-                       usa_cache: bool = True) -> DatiPeriodo:
+                       usa_cache: bool = True,
+                       cassa: str = "", area: str = "") -> DatiPeriodo:
     """Raccoglie tutto cio' che serve a schermo e in stampa, in un colpo solo."""
     prezzo_coperto_db, prezzo_asporto_db = fetch_prezzi_unitari(db)
     prezzo_coperto = prezzo_coperto_db if prezzo_coperto_db > 0 else importo_coperto_cfg
     prezzo_asporto = prezzo_asporto_db if prezzo_asporto_db > 0 else importo_asporto_cfg
 
     coperti, importo_da_db, ordini_omaggio, coperti_omaggio, \
-        importo_coperti_omaggio = fetch_coperti_periodo(db, pattern, per_giorno)
+        importo_coperti_omaggio = fetch_coperti_periodo(db, pattern, per_giorno, cassa, area)
     if importo_da_db is not None:
         importo_coperti = round(importo_da_db, 2)
     else:
@@ -719,7 +769,7 @@ def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
             f"coperto diverso o un extra incluso",
         )
 
-    ordini_asporto, importo_asporto = fetch_asporto_periodo(db, pattern, per_giorno)
+    ordini_asporto, importo_asporto = fetch_asporto_periodo(db, pattern, per_giorno, cassa, area)
     # Se il gestionale non ha proprio la colonna dell'importo asporto, il
     # fallback configurato da' almeno un ordine di grandezza. E' una stima,
     # non un dato letto: per questo finisce nel diario una volta sola.
@@ -735,7 +785,7 @@ def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
         )
 
     ordini_asp_om, importo_asp_om = fetch_asporto_omaggi_periodo(
-        db, pattern, per_giorno)
+        db, pattern, per_giorno, cassa, area)
     # NESSUN ricalcolo sull'asporto omaggio: l'importo resta quello del
     # database (zero, perche' l'omaggio non addebita). Il costo unitario
     # reale viaggia a parte (prezzo_asporto) e serve solo all'etichetta
@@ -743,10 +793,10 @@ def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
 
     # la distinta e' la parte pesante: una query sola per paganti e omaggi,
     # e nessuna query se il periodo non e' cambiato dall'ultima volta
-    articoli, omaggi = _distinta_con_cache(db, pattern, per_giorno, usa_cache)
+    articoli, omaggi = _distinta_con_cache(db, pattern, per_giorno, usa_cache, cassa, area)
 
     return DatiPeriodo(
-        totale=fetch_totale_periodo(db, pattern, per_giorno),
+        totale=fetch_totale_periodo(db, pattern, per_giorno, cassa, area),
         articoli=articoli,
         omaggi=omaggi,
         coperti=coperti,
@@ -759,9 +809,9 @@ def fetch_dati_periodo(db: DB, pattern: str = "", per_giorno: bool = True,
         importo_asporto_omaggi=round(importo_asp_om, 2),
         prezzo_coperto=prezzo_coperto,
         prezzo_asporto=prezzo_asporto,
-        cauzioni=round(fetch_cauzioni_periodo(db, pattern, per_giorno), 2),
+        cauzioni=round(fetch_cauzioni_periodo(db, pattern, per_giorno, cassa, area), 2),
         ordini_omaggio=ordini_omaggio,
-        pagamenti=fetch_pagamenti_periodo(db, pattern, per_giorno),
+        pagamenti=fetch_pagamenti_periodo(db, pattern, per_giorno, cassa, area),
     )
 
 

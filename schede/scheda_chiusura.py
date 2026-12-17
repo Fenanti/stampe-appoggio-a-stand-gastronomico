@@ -14,6 +14,7 @@ from chiusura import (
     prezzo_asporto_unitario,
     prezzo_coperto_unitario,
     svuota_cache,
+    valori_distinti,
 )
 from configurazione import GIORNI_CHIUSURA_MAX, GIORNI_CHIUSURA_MIN
 from logger import log
@@ -21,6 +22,7 @@ from stampante import stampa_testo
 from tema import PALETTE
 
 LOTTO_CARD = 8
+TUTTI = "(tutte)"
 
 
 class SchedaChiusura:
@@ -92,19 +94,19 @@ class SchedaChiusura:
             entry.bind("<Down>", lambda e: self._scorri_serata(1))
             entry.bind("<Up>", lambda e: self._scorri_serata(-1))
 
-        ctk.CTkLabel(riga_ctrl, text="Mostra:",
-                     font=self._f("sottotitolo", size=11)).pack(side="left",
-                                                                padx=(14, 4))
-        self.entry_n_giorni = ctk.CTkEntry(riga_ctrl, width=40, height=32,
-                                           font=self._f("chip", size=11))
-        self.entry_n_giorni.insert(0, str(self.cfg.giorni_chiusura))
-        self.entry_n_giorni.pack(side="left", padx=2)
-        self.lbl_unita_giorni = ctk.CTkLabel(
-            riga_ctrl, text="giorni" if self.per_giorno else "serate",
-            font=self._f("sottotitolo", size=11))
-        self.lbl_unita_giorni.pack(side="left", padx=(2, 0))
-        self.entry_n_giorni.bind("<Return>", self._applica_n_giorni)
-        self.entry_n_giorni.bind("<FocusOut>", self._applica_n_giorni)
+        for etichetta, colonna, nome_attr in (
+                ("Cassa:", "cassa", "combo_filtro_cassa"),
+                ("Area:", "area", "combo_filtro_area")):
+            ctk.CTkLabel(riga_ctrl, text=etichetta,
+                         font=self._f("sottotitolo", size=11)).pack(
+                side="left", padx=(10, 4))
+            combo = ctk.CTkComboBox(
+                riga_ctrl, values=[TUTTI] + valori_distinti(self.db, colonna),
+                width=130, height=32, font=self._f("chip", size=11),
+                command=lambda _v: self._cambia_filtro_db())
+            combo.set(TUTTI)
+            combo.pack(side="left")
+            setattr(self, nome_attr, combo)
 
         self.btn_stampa_chiusura = ctk.CTkButton(
             riga_ctrl, text="Stampa Totali", width=120, height=32,
@@ -112,6 +114,22 @@ class SchedaChiusura:
             text_color=PALETTE["ink"], font=self._f("btn12", size=12, weight="bold"),
             command=self._stampa_chiusura)
         self.btn_stampa_chiusura.pack(side="right")
+
+        riga_mostra = ctk.CTkFrame(tab, fg_color="transparent")
+        riga_mostra.pack(fill="x", pady=(0, 2))
+        ctk.CTkLabel(riga_mostra, text="Mostra:",
+                     font=self._f("sottotitolo", size=11)).pack(side="left",
+                                                                padx=(0, 4))
+        self.entry_n_giorni = ctk.CTkEntry(riga_mostra, width=40, height=32,
+                                           font=self._f("chip", size=11))
+        self.entry_n_giorni.insert(0, str(self.cfg.giorni_chiusura))
+        self.entry_n_giorni.pack(side="left", padx=2)
+        self.lbl_unita_giorni = ctk.CTkLabel(
+            riga_mostra, text="giorni" if self.per_giorno else "serate",
+            font=self._f("sottotitolo", size=11))
+        self.lbl_unita_giorni.pack(side="left", padx=(2, 0))
+        self.entry_n_giorni.bind("<Return>", self._applica_n_giorni)
+        self.entry_n_giorni.bind("<FocusOut>", self._applica_n_giorni)
 
         self.lbl_stato_chiusura = ctk.CTkLabel(
             tab, text="Caricamento automatico in corso...",
@@ -154,6 +172,17 @@ class SchedaChiusura:
         self.container_distinta = ctk.CTkFrame(self.scroll_distinta, fg_color="transparent")
         self.container_distinta.pack(fill="x")
 
+    def _valore_filtro(self, combo) -> str:
+        scelta = combo.get().strip()
+        return "" if scelta in (TUTTI, "") else scelta
+
+    def _firma_filtri(self) -> tuple:
+        return (self._valore_filtro(self.combo_filtro_cassa),
+                self._valore_filtro(self.combo_filtro_area))
+
+    def _cambia_filtro_db(self, _valore=None):
+        self._carica_chiusura()
+
     def _cambia_criterio(self, valore):
         self.per_giorno = valore == "Giorno"
         self.lbl_titolo_serate.configure(
@@ -193,12 +222,15 @@ class SchedaChiusura:
             svuota_cache()  # "Aggiorna" a mano: ricalcola davvero, niente cache
         self.btn_carica_chiusura.configure(state="disabled", text="Caricamento...")
         threading.Thread(target=self._carica_chiusura_thread,
-                         args=(automatico, self.per_giorno), daemon=True).start()
+                         args=(automatico, self.per_giorno, self._firma_filtri()),
+                         daemon=True).start()
 
-    def _carica_chiusura_thread(self, automatico=False, per_giorno=True):
+    def _carica_chiusura_thread(self, automatico=False, per_giorno=True,
+                                 filtri=("", "")):
         try:
             self.riepilogo_serate = fetch_riepilogo_serate(
-                self.db_report, per_giorno, limite=self.cfg.giorni_chiusura)
+                self.db_report, per_giorno, limite=self.cfg.giorni_chiusura,
+                cassa=filtri[0], area=filtri[1])
             if automatico:
                 self.after(0, self._allinea_serata_recente)
             self.after(0, self._render_serate)
@@ -286,10 +318,11 @@ class SchedaChiusura:
         self.lbl_periodo.configure(text=f"Periodo: {pattern or 'Tutti'} · carico...")
         self._filtro_token += 1
         threading.Thread(target=self._carica_dati_thread,
-                         args=(pattern, self._filtro_token, self.per_giorno),
+                         args=(pattern, self._filtro_token, self.per_giorno,
+                               self._firma_filtri()),
                          daemon=True).start()
 
-    def _carica_dati_thread(self, pattern, token, per_giorno):
+    def _carica_dati_thread(self, pattern, token, per_giorno, filtri=("", "")):
         # un caricamento alla volta: se nel frattempo l'operatore ha cambiato
         # filtro, la richiesta rimasta in coda e' superata e non va eseguita
         with self._lock_report:
@@ -299,17 +332,19 @@ class SchedaChiusura:
                 dati = fetch_dati_periodo(
                     self.db_report, pattern, per_giorno,
                     importo_coperto_cfg=self._importo_coperto_cfg,
-                    importo_asporto_cfg=self._importo_asporto_cfg)
+                    importo_asporto_cfg=self._importo_asporto_cfg,
+                    cassa=filtri[0], area=filtri[1])
             except Exception:  # noqa: BLE001 - la GUI non deve morire
                 log(traceback.format_exc())
                 return
-        self.after(0, self._applica_dati, dati, token, pattern)
+        self.after(0, self._applica_dati, dati, token, pattern, filtri)
 
-    def _applica_dati(self, dati, token, pattern=""):
+    def _applica_dati(self, dati, token, pattern="", filtri=("", "")):
         if token != self._filtro_token:
             return
         self.dati_periodo = dati
         self._pattern_dati = pattern
+        self._firma_dati = filtri
         self.lbl_periodo.configure(
             text=f"Periodo: {pattern or 'Tutti'} · {len(dati.articoli)} articoli")
         self._render_distinta()
@@ -612,7 +647,8 @@ class SchedaChiusura:
             self.lbl_stato_chiusura.configure(text="Inserisci almeno anno e mese",
                                               text_color=PALETTE["red"])
             return
-        if pattern != self._pattern_dati:
+        if (pattern != self._pattern_dati
+                or self._firma_filtri() != getattr(self, "_firma_dati", None)):
             # i dati a schermo sono di un altro periodo (o ancora in arrivo):
             # stamparli sotto la data nuova sarebbe un totale sbagliato
             self.lbl_stato_chiusura.configure(
