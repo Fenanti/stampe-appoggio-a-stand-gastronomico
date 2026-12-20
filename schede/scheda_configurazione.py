@@ -19,7 +19,11 @@ class SchedaConfigurazione:
 
         riga = ctk.CTkFrame(tab, fg_color="transparent")
         riga.pack(fill="x", pady=(0, 6))
-        self.combo = ctk.CTkComboBox(riga, values=elenco_stampanti() or ["-"],
+        # L'elenco delle stampanti si legge in background (vedi _aggiorna_stampanti):
+        # EnumPrinters con le stampanti di rete puo' bloccare per secondi.
+        self._stampanti_in_corso = False
+        self._casse_in_corso = False
+        self.combo = ctk.CTkComboBox(riga, values=[self.cfg.stampante or "-"],
                                      width=200, height=32,
                                      font=self._f("chip", size=11),
                                      command=self._salva_stampante_live)
@@ -68,7 +72,9 @@ class SchedaConfigurazione:
                         command=self._salva_talloncini_live).pack(side="left")
         ctk.CTkLabel(riga_tall, text="Cassa:",
                      font=self._f("sottotitolo", size=11)).pack(side="left", padx=(16, 6))
-        self.combo_cassa = ctk.CTkComboBox(riga_tall, values=self._valori_cassa(),
+        self.combo_cassa = ctk.CTkComboBox(
+            riga_tall,
+            values=[CASSE_TUTTE] + ([self.cfg.cassa_filtro] if self.cfg.cassa_filtro else []),
                                            width=180, height=30,
                                            font=self._f("chip", size=11),
                                            command=self._salva_cassa_filtro_live)
@@ -114,14 +120,20 @@ class SchedaConfigurazione:
                      font=self._f("hint", size=10), text_color=PALETTE["muted"],
                      wraplength=300, justify="left").pack(side="left", padx=8)
 
+        self._aggiorna_stampanti()
+        self._aggiorna_casse()
+
     # ------------------------- filtro cassa -------------------------
     def _casse_disponibili(self):
-        reali = self.db.colonne_reali("ordini")
+        # SELECT DISTINCT su tutta la tabella ordini: connessione dei riepiloghi,
+        # cosi' il worker di stampa non resta in coda dietro la scansione
+        db = self.db_report
+        reali = db.colonne_reali("ordini")
         if "cassa" not in reali:
             return []
-        col = self.db.quot(reali["cassa"])
+        col = db.quot(reali["cassa"])
         try:
-            righe = self.db.query(
+            righe = db.query(
                 f"SELECT DISTINCT TRIM({col}) AS cassa FROM ordini "
                 f"WHERE {col} IS NOT NULL AND TRIM({col}) <> '' ORDER BY 1")
             return [str(r["cassa"]) for r in righe]
@@ -137,7 +149,23 @@ class SchedaConfigurazione:
         return [CASSE_TUTTE] + casse
 
     def _aggiorna_casse(self):
-        self.combo_cassa.configure(values=self._valori_cassa())
+        """Elenco casse in background: e' una scansione di tutti gli ordini."""
+        if self._casse_in_corso:
+            return
+        self._casse_in_corso = True
+        threading.Thread(target=self._casse_thread, daemon=True).start()
+
+    def _casse_thread(self):
+        try:
+            valori = self._valori_cassa()
+        except Exception:  # noqa: BLE001 - l'elenco e' cosmetico
+            log(traceback.format_exc())
+            valori = [CASSE_TUTTE]
+        self.after(0, self._applica_casse, valori)
+
+    def _applica_casse(self, valori):
+        self._casse_in_corso = False
+        self.combo_cassa.configure(values=valori)
         self.combo_cassa.set(self.cfg.cassa_filtro or CASSE_TUTTE)
 
     def _salva_cassa_filtro_live(self, scelta):
@@ -172,7 +200,22 @@ class SchedaConfigurazione:
         return True
 
     def _aggiorna_stampanti(self):
-        valori = elenco_stampanti() or ["-"]
+        """Elenco stampanti in background: EnumPrinters puo' metterci secondi."""
+        if self._stampanti_in_corso:
+            return
+        self._stampanti_in_corso = True
+        threading.Thread(target=self._stampanti_thread, daemon=True).start()
+
+    def _stampanti_thread(self):
+        try:
+            valori = elenco_stampanti() or ["-"]
+        except Exception:  # noqa: BLE001 - l'elenco e' cosmetico
+            log(traceback.format_exc())
+            valori = ["-"]
+        self.after(0, self._applica_stampanti, valori)
+
+    def _applica_stampanti(self, valori):
+        self._stampanti_in_corso = False
         self.combo.configure(values=valori)
         if self.cfg.stampante in valori:
             self.combo.set(self.cfg.stampante)

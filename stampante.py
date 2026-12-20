@@ -9,11 +9,39 @@ allineate comunque. I marcatori SEGNA_GRANDE / SEGNA_NORMALE producono grassetto
 a doppia dimensione in entrambe le modalita', occupando due colonne per carattere
 esattamente come fa il firmware della stampante.
 """
-import win32con
-import win32print
-import win32ui
+import threading
 
 from logger import log
+
+# pywin32 si importa alla prima necessita' (o dal precaricamento in background,
+# vedi precarica()): win32ui porta con se' le librerie MFC, e importarle prima
+# della comparsa della finestra costa qualche centinaio di millisecondi che
+# l'operatore aspetta a vuoto. Fino ad allora i nomi sono None.
+win32con = win32print = win32ui = None
+_W32_LOCK = threading.Lock()
+
+
+def _carica_win32() -> None:
+    """Importa pywin32 una volta sola, anche se la chiamano due thread insieme."""
+    global win32con, win32print, win32ui
+    if win32ui is not None:
+        return
+    with _W32_LOCK:
+        if win32ui is None:
+            import win32con as _con
+            import win32print as _print
+            import win32ui as _ui
+            win32con, win32print = _con, _print
+            win32ui = _ui  # per ultimo: e' il segnale "tutto pronto"
+
+
+def precarica() -> None:
+    """Scalda pywin32 in background mentre la finestra e' gia' visibile."""
+    try:
+        _carica_win32()
+    except Exception as err:  # noqa: BLE001 - si ritentera' alla prima stampa
+        log(f"Precaricamento pywin32 non riuscito (ignorabile): {err}")
+
 
 ESC = b"\x1b"
 GS = b"\x1d"
@@ -112,6 +140,7 @@ def costruisci_talloncino(descrizione: str, num_scontrino: int,
 
 
 def stampa_raw(nome_stampante: str, dati: bytes) -> None:
+    _carica_win32()
     handle = win32print.OpenPrinter(nome_stampante)
     try:
         win32print.StartDocPrinter(handle, 1, ("Talloncino", None, "RAW"))
@@ -126,6 +155,7 @@ def stampa_raw(nome_stampante: str, dati: bytes) -> None:
 # ----------------------------- MODALITA' DRIVER -----------------------------
 def stampa_via_driver(nome_stampante: str, descrizione: str, num_scontrino: int,
                       nome_sagra: str = "", data: str = "") -> None:
+    _carica_win32()
     dc = win32ui.CreateDC()
     dc.CreatePrinterDC(nome_stampante)
     try:
@@ -189,6 +219,7 @@ def _passo_griglia(dc, colonne: int, utile: int, altezza_partenza: int, fixed: i
 
 def stampa_testo_via_driver(nome_stampante: str, testo: str) -> None:
     """Documento multi-riga incolonnato, con paginazione sull'area stampabile."""
+    _carica_win32()
     righe_seg = [_segmenti(r) for r in testo.splitlines()]
     colonne = max(
         (sum(len(t) * (2 if g else 1) for t, g in segs) for segs in righe_seg),
@@ -282,6 +313,7 @@ def stampa_testo(modalita: str, nome_stampante: str, testo: str) -> None:
 
 def elenco_stampanti() -> list:
     try:
+        _carica_win32()
         return [p[2] for p in win32print.EnumPrinters(
             win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS, None, 1)]
     except Exception:  # noqa: BLE001 - win32print solleva errori COM non tipizzati

@@ -14,7 +14,11 @@ from logger import log
 from stampante import stampa_talloncino
 
 SOGLIA_IDLE = 5
-INTERVALLO_MAX = 15
+# Tetto del polling a cassa muta. Il controllo costa una SELECT MAX(id) su
+# chiave primaria (frazioni di millisecondo): con 15 s il primo ordine dopo una
+# pausa poteva aspettare 15 s il talloncino. Con 4 s il ritardo massimo e'
+# quattro secondi e il carico sul database resta trascurabile.
+INTERVALLO_MAX = 4
 
 
 class Worker(threading.Thread):
@@ -23,7 +27,9 @@ class Worker(threading.Thread):
         self.db = db
         self.cfg = cfg
         self.stats = stats
-        self.tab, self.map = db.trova_tabella_righe()
+        # lo schema si legge in run(), nel thread del worker: all'avvio non
+        # trattiene la comparsa della finestra (con PostgreSQL sono giri di rete)
+        self.tab, self.map = None, None
         self.config_precedente = None
         self.primo_giro = True
         self._ripresa = None
@@ -32,6 +38,10 @@ class Worker(threading.Thread):
 
     def run(self):
         log("Worker avviato.")
+        try:
+            self.tab, self.map = self.db.trova_tabella_righe()
+        except Exception:  # noqa: BLE001 - senza schema il worker resta inerte
+            log(traceback.format_exc())
         idle = 0
         while True:
             try:

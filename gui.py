@@ -10,6 +10,7 @@ apre il programma e vede subito il riepilogo della serata, gia' caricato.
 """
 import threading
 import time
+import traceback
 
 import customtkinter as ctk
 
@@ -17,6 +18,7 @@ from chiusura import DatiPeriodo
 from configurazione import Config
 from database import DB
 from logger import log, set_attivo
+import stampante
 from schede import (
     SchedaArticoli,
     SchedaChiusura,
@@ -31,6 +33,23 @@ from wiki import WikiWindow
 from worker import Worker
 
 TICK_ORDINI = 5
+
+# Schede costruite DOPO la comparsa della finestra, nell'ordine originale.
+# All'avvio serve solo Chiusura: le altre si costruiscono una per volta mentre
+# l'operatore guarda gia' il riepilogo (o subito, se clicca una scheda ancora
+# da costruire). Chiusura resta fuori: e' quella visibile all'avvio.
+SCHEDE_DIFFERITE = (
+    ("Ristampa", "_tab_ristampa"),
+    ("Articoli", "_tab_articoli"),
+    ("Configurazione", "_tab_configurazione"),
+    ("Personalizzazione", "_tab_personalizzazione"),
+    ("Manutenzione", "_tab_manutenzione"),
+)
+
+# Schede "extra": compaiono solo con [Extra] funzioni = on nel file ini
+# (valore letto all'avvio: per cambiarlo si modifica il file e si riapre il
+# programma). Per nascondere un'altra funzione basta aggiungere il suo nome.
+SCHEDE_EXTRA = {"Manutenzione"}
 
 
 class App(SchedaRistampa, SchedaChiusura, SchedaArticoli, SchedaConfigurazione,
@@ -48,9 +67,10 @@ class App(SchedaRistampa, SchedaChiusura, SchedaArticoli, SchedaConfigurazione,
         self.cfg = Config()
         self.stats = {"talloncini": 0, "ultimo_ordine": "-"}
         self.db = DB(self.cfg.url)
-        # connessione dedicata ai riepiloghi: una query lenta di chiusura non
-        # deve tenere occupato il lock usato dal worker di stampa
-        self.db_report = DB(self.cfg.url, log_connessione=False)
+        # connessione dedicata ai riepiloghi (vedi la proprieta' db_report): una
+        # query lenta di chiusura non deve tenere occupato il lock del worker
+        self._db_report = None
+        self._db_report_lock = threading.Lock()
         self._lock_report = threading.Lock()
         self._pattern_dati = None
         self._wiki = None
@@ -88,6 +108,7 @@ class App(SchedaRistampa, SchedaChiusura, SchedaArticoli, SchedaConfigurazione,
 
         self._filtro_job = None
         self._filtro_token = 0
+        self._schede_da_costruire = []
 
         self._build_header()
         self._build_tabs()
@@ -100,6 +121,9 @@ class App(SchedaRistampa, SchedaChiusura, SchedaArticoli, SchedaConfigurazione,
         self.aggiorna_stato()
 
         self.after(300, lambda: self._carica_chiusura(automatico=True))
+        # pywin32 serve solo alla prima stampa: lo si scalda mentre la finestra
+        # e' gia' visibile invece di farlo pagare all'avvio
+        threading.Thread(target=stampante.precarica, daemon=True).start()
 
     # ============================== util ==============================
     def _f(self, chiave, **kw):
@@ -110,6 +134,20 @@ class App(SchedaRistampa, SchedaChiusura, SchedaArticoli, SchedaConfigurazione,
     def _chip(self, parent, colore, larghezza=4, altezza=16):
         return ctk.CTkFrame(parent, fg_color=colore, corner_radius=2,
                             width=larghezza, height=altezza)
+
+    @property
+    def db_report(self):
+        """Connessione di SOLA LETTURA per riepiloghi e misure, aperta al primo uso.
+
+        Si apre dal thread che la chiede (mai da quello dell'interfaccia): con
+        PostgreSQL l'apertura costa un giro di rete, con SQLite e' immediata.
+        """
+        if self._db_report is None:
+            with self._db_report_lock:
+                if self._db_report is None:
+                    self._db_report = DB(self.cfg.url, log_connessione=False,
+                                         sola_lettura=True)
+        return self._db_report
 
     @property
     def _importo_coperto_cfg(self) -> float:
@@ -187,22 +225,45 @@ class App(SchedaRistampa, SchedaChiusura, SchedaArticoli, SchedaConfigurazione,
         self.tabs = ctk.CTkTabview(self, corner_radius=10, border_width=1,
                                    command=self._scheda_cambiata)
         self.tabs.pack(fill="both", expand=True, padx=10, pady=2)
+        extra_attive = self.cfg.funzioni_extra
+        schede = [(n, m) for n, m in SCHEDE_DIFFERITE
+                  if extra_attive or n not in SCHEDE_EXTRA]
         self.tabs.add("Chiusura")
-        self.tabs.add("Ristampa")
-        self.tabs.add("Articoli")
-        self.tabs.add("Configurazione")
-        self.tabs.add("Personalizzazione")
-        self.tabs.add("Manutenzione")
+        for nome, _ in schede:
+            self.tabs.add(nome)
         self._tab_chiusura(self.tabs.tab("Chiusura"))
-        self._tab_ristampa(self.tabs.tab("Ristampa"))
-        self._tab_articoli(self.tabs.tab("Articoli"))
-        self._tab_configurazione(self.tabs.tab("Configurazione"))
-        self._tab_personalizzazione(self.tabs.tab("Personalizzazione"))
-        self._tab_manutenzione(self.tabs.tab("Manutenzione"))
+        self._schede_da_costruire = schede
         self.tabs.set("Chiusura")
+        self.after(20, self._costruisci_scheda_successiva)
+
+    def _costruisci_prossima_scheda(self):
+        """Costruisce la prima scheda in attesa. Si toglie dall'elenco PRIMA di
+        costruirla: un secondo ingresso (clic dell'operatore) non la rifa'."""
+        nome, metodo = self._schede_da_costruire.pop(0)
+        try:
+            getattr(self, metodo)(self.tabs.tab(nome))
+        except Exception:  # noqa: BLE001 - una scheda rotta non ferma le altre
+            log(f"Scheda {nome} non costruita:\n{traceback.format_exc()}")
+
+    def _costruisci_scheda_successiva(self):
+        """Una scheda per volta: fra l'una e l'altra l'interfaccia resta viva."""
+        if self._schede_da_costruire:
+            self._costruisci_prossima_scheda()
+        if self._schede_da_costruire:
+            self.after(15, self._costruisci_scheda_successiva)
+
+    def _assicura_scheda(self, nome):
+        """Costruisce subito la scheda 'nome' (e quelle che la precedono)."""
+        while any(n == nome for n, _ in self._schede_da_costruire):
+            self._costruisci_prossima_scheda()
+
+    def _assicura_tutte_le_schede(self):
+        while self._schede_da_costruire:
+            self._costruisci_prossima_scheda()
 
     def _scheda_cambiata(self):
         nome = self.tabs.get()
+        self._assicura_scheda(nome)
         if nome == "Articoli":
             self._assicura_checkbox()
         elif nome == "Ristampa":
@@ -223,6 +284,7 @@ class App(SchedaRistampa, SchedaChiusura, SchedaArticoli, SchedaConfigurazione,
                      text_color=PALETTE["green"]).pack(side="right", padx=(4, 12))
 
     def salva_cfg(self):
+        self._assicura_tutte_le_schede()  # legge widget di Configurazione e Articoli
         self._salva_importo_coperto()
         self._salva_importo_asporto()
         self.cfg.set_stampante(self.combo.get())

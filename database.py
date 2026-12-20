@@ -47,6 +47,21 @@ from logger import log
 SOGLIA_LENTA_MS = 500
 SOGLIA_ATTESA_MS = 1000
 
+# Secondi massimi per aprire la connessione a PostgreSQL. Senza limite un server
+# spento o irraggiungibile blocca l'avvio per il timeout di rete di Windows
+# (decine di secondi) con la finestra ancora invisibile.
+PG_CONNECT_TIMEOUT = 5
+
+# Connessione di sola lettura SQLite (riepiloghi): tabelle temporanee in RAM,
+# cache pagine piu' grande (64 MB) e mappatura in memoria del file (256 MB).
+# Sono impostazioni della sola connessione: non modificano il file del gestionale.
+SQLITE_PRAGMA_LETTURA = (
+    "PRAGMA query_only = ON",
+    "PRAGMA temp_store = MEMORY",
+    "PRAGMA cache_size = -65536",
+    "PRAGMA mmap_size = 268435456",
+)
+
 # Tabelle dei movimenti, in ordine figlio -> padre: cosi' le chiavi esterne
 # non bloccano la cancellazione neanche se il database le applica.
 # Sono costanti del programma, non input: l'ordine e' la difesa contro i vincoli.
@@ -88,8 +103,10 @@ def _decodifica_pwd(testo: str) -> str:
 class DB:
     """Stessa interfaccia query()/esegui() per entrambi i backend."""
 
-    def __init__(self, url: str, log_connessione: bool = True):
+    def __init__(self, url: str, log_connessione: bool = True,
+                 sola_lettura: bool = False):
         self.url = url
+        self.sola_lettura = sola_lettura
         self._lock = threading.Lock()
         self._cache_colonne = {}
         self._cache_tabelle = None
@@ -101,11 +118,20 @@ class DB:
             self.conn = sqlite3.connect(self.percorso, check_same_thread=False)
             self.conn.row_factory = sqlite3.Row
             self.backend = "sqlite"
+            if sola_lettura:
+                for pragma in SQLITE_PRAGMA_LETTURA:
+                    self.conn.execute(pragma)
         else:
             import psycopg2
             import psycopg2.extras
             self.percorso = url.split("@")[-1] if "@" in url else url
-            self.conn = psycopg2.connect(url)
+            parametri = {}
+            if "connect_timeout" not in url:
+                parametri["connect_timeout"] = PG_CONNECT_TIMEOUT
+            if sola_lettura:
+                # il server rifiuta qualunque scrittura su questa connessione
+                parametri["options"] = "-c default_transaction_read_only=on"
+            self.conn = psycopg2.connect(url, **parametri)
             self.conn.autocommit = True
             self.dict_cursor = psycopg2.extras.RealDictCursor
             self.backend = "postgres"

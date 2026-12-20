@@ -24,6 +24,16 @@ GIORNI_CHIUSURA_MIN = 1
 GIORNI_CHIUSURA_MAX = 100
 CRITERIO_CHIUSURA_DEFAULT = "serata"
 
+# Funzioni "extra" (oggi: la scheda Manutenzione), nascoste di default.
+# Si attivano SOLO a mano, nel file ini, e valgono al riavvio:
+#     [Extra]
+#     funzioni = on
+# Il programma non modifica mai questo valore: scrive solo "off" se manca.
+EXTRA_SEZIONE = "Extra"
+EXTRA_CHIAVE = "funzioni"
+_EXTRA_ON = {"on", "true", "1", "si", "sì", "yes"}
+_EXTRA_OFF = {"off", "false", "0", "no", ""}
+
 _VALORI_DEFAULT = {
     "database": {"url": "", "segui_sagra_ini": "true"},
     "stampante": {"nome": "", "modalita": "driver"},
@@ -104,6 +114,7 @@ class Config:
         # che c'e' nel nostro INI vince (anche se vuoto = tutte le casse).
         if "cassa_filtro" not in self.cp["opzioni"]:
             self.cp["opzioni"]["cassa_filtro"] = leggi_cassa_sagra_ini()
+        self._prepara_extra()
         self._articoli_ids_cache = self._parse_articoli_ids()
         self._allinea_url()
         set_attivo(self.log_attivo)
@@ -111,6 +122,39 @@ class Config:
             target=self._flush_loop, daemon=True, name="config-flush")
         self._flusher.start()
         atexit.register(self.flush)
+
+    # ------------------------- funzioni extra -------------------------
+    def _sezioni_extra(self) -> list:
+        """Le sezioni [Extra] del file, a prescindere da maiuscole e minuscole."""
+        return [n for n in self.cp.sections() if n.strip().lower() == "extra"]
+
+    def _valore_extra(self) -> str:
+        """Valore grezzo di 'funzioni' (commenti in coda esclusi), in minuscolo."""
+        for nome in self._sezioni_extra():
+            grezzo = self.cp[nome].get(EXTRA_CHIAVE, None)
+            if grezzo is not None:
+                pulito = str(grezzo).split(";")[0].split("#")[0]
+                return pulito.strip().strip("\"'").lower()
+        return ""
+
+    def _prepara_extra(self) -> None:
+        """Rende l'opzione visibile nel file (off) senza mai toccare un valore scelto."""
+        if not self._sezioni_extra():
+            self.cp.add_section(EXTRA_SEZIONE)
+        nome = self._sezioni_extra()[0]
+        if EXTRA_CHIAVE not in self.cp[nome]:
+            self.cp[nome][EXTRA_CHIAVE] = "off"
+            self._dirty = True  # lo scrive il prossimo flush
+        valore = self._valore_extra()
+        if valore not in _EXTRA_ON and valore not in _EXTRA_OFF:
+            log(f"[{nome}] {EXTRA_CHIAVE} = {valore!r} non riconosciuto: "
+                "uso off (valori ammessi: on, off)")
+
+    @property
+    def funzioni_extra(self) -> bool:
+        """True solo con [Extra] funzioni = on nel file ini (letto all'avvio)."""
+        with self.lock:
+            return self._valore_extra() in _EXTRA_ON
 
     # ------------------------- persistenza -------------------------
     def _scrivi(self):
