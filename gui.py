@@ -27,6 +27,7 @@ from schede import (
     SchedaPersonalizzazione,
     SchedaRistampa,
 )
+from schede.scheda_preordini import SchedaPreordini
 from tema import PALETTE, applica_tema
 from versione import NOME_PRODOTTO, VERSIONE
 from wiki import WikiWindow
@@ -43,6 +44,7 @@ SCHEDE_DIFFERITE = (
     ("Articoli", "_tab_articoli"),
     ("Configurazione", "_tab_configurazione"),
     ("Personalizzazione", "_tab_personalizzazione"),
+    ("Preordini", "_tab_preordini"),
     ("Manutenzione", "_tab_manutenzione"),
 )
 
@@ -53,7 +55,7 @@ SCHEDE_EXTRA = set()
 
 
 class App(SchedaRistampa, SchedaChiusura, SchedaArticoli, SchedaConfigurazione,
-          SchedaPersonalizzazione, SchedaManutenzione, ctk.CTk):
+          SchedaPersonalizzazione, SchedaPreordini, SchedaManutenzione, ctk.CTk):
     def __init__(self):
         super().__init__()
         ctk.set_appearance_mode("dark")
@@ -226,8 +228,10 @@ class App(SchedaRistampa, SchedaChiusura, SchedaArticoli, SchedaConfigurazione,
                                    command=self._scheda_cambiata)
         self.tabs.pack(fill="both", expand=True, padx=10, pady=2)
         extra_attive = self.cfg.funzioni_extra
+        preordini_on = getattr(self.cfg, "preordini_attivi", False)
         schede = [(n, m) for n, m in SCHEDE_DIFFERITE
-                  if extra_attive or n not in SCHEDE_EXTRA]
+                  if (extra_attive or n not in SCHEDE_EXTRA)
+                  and (n != "Preordini" or preordini_on)]
         self.tabs.add("Chiusura")
         for nome, _ in schede:
             self.tabs.add(nome)
@@ -268,6 +272,8 @@ class App(SchedaRistampa, SchedaChiusura, SchedaArticoli, SchedaConfigurazione,
             self._assicura_checkbox()
         elif nome == "Ristampa":
             self._carica_ordini_recenti()
+        elif nome == "Preordini":
+            self._carica_pendenti()
         elif nome == "Manutenzione":
             self._aggiorna_conteggio_sospesi()
 

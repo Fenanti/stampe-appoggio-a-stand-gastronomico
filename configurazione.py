@@ -24,11 +24,6 @@ GIORNI_CHIUSURA_MIN = 1
 GIORNI_CHIUSURA_MAX = 100
 CRITERIO_CHIUSURA_DEFAULT = "serata"
 
-# Funzioni "extra" (oggi: la scheda Manutenzione), nascoste di default.
-# Si attivano SOLO a mano, nel file ini, e valgono al riavvio:
-#     [Extra]
-#     funzioni = on
-# Il programma non modifica mai questo valore: scrive solo "off" se manca.
 EXTRA_SEZIONE = "Extra"
 EXTRA_CHIAVE = "funzioni"
 _EXTRA_ON = {"on", "true", "1", "si", "sì", "yes"}
@@ -51,6 +46,7 @@ _VALORI_DEFAULT = {
         "giorni_da_caricare": str(GIORNI_CHIUSURA_DEFAULT),
         "criterio": CRITERIO_CHIUSURA_DEFAULT,
     },
+    "preordini": {"prefunz": "off", "import_auto": "off", "import_intervallo_sec": "60"},
     "stato": {"ultimo_id": "0"},
 }
 
@@ -117,11 +113,17 @@ class Config:
         self._prepara_extra()
         self._articoli_ids_cache = self._parse_articoli_ids()
         self._allinea_url()
-        set_attivo(self.log_attivo)
-        self._flusher = threading.Thread(
-            target=self._flush_loop, daemon=True, name="config-flush")
-        self._flusher.start()
-        atexit.register(self.flush)
+        if CONFIG_FILE.exists():
+            testo = CONFIG_FILE.read_text(encoding="utf-8", errors="ignore")
+            if "[preordini]" not in testo:
+                if "preordini" not in self.cp:
+                    self.cp.add_section("preordini")
+                for chiave, valore in (("prefunz", "off"),
+                                       ("import_auto", "off"),
+                                       ("import_intervallo_sec", "60")):
+                    if chiave not in self.cp["preordini"]:
+                        self.cp["preordini"][chiave] = valore
+                self._dirty = True
 
     # ------------------------- funzioni extra -------------------------
     def _sezioni_extra(self) -> list:
@@ -377,3 +379,43 @@ class Config:
             self.cp["articoli"]["ids"] = ",".join(map(str, ids_tupla))
             self.cp["articoli"]["nomi"] = ", ".join(nomi)
             self._articoli_ids_cache = ids_tupla
+
+    # ------------------------- preordini web -------------------------
+    @property
+    def preordini_attivi(self) -> bool:
+        """[preordini] prefunz: on/true/si/1 accende la scheda."""
+        with self.lock:
+            grezzo = self.cp["preordini"].get("prefunz", "off")
+        return str(grezzo).strip().lower() in ("on", "true", "si", "1")
+
+    def set_preordini_attivi(self, attivo):
+        with self.lock:
+            self.cp["preordini"]["prefunz"] = "on" if attivo else "off"
+
+    # --------------------- preordini: import automatico ---------------------
+    @property
+    def preordini_import_auto(self) -> bool:
+        """[preordini] import_auto: on/true/si/1 avvia l'import periodico."""
+        with self.lock:
+            grezzo = self.cp["preordini"].get("import_auto", "off")
+        return str(grezzo).strip().lower() in ("on", "true", "si", "1")
+
+    @property
+    def preordini_import_intervallo(self) -> int:
+        """Secondi tra un import automatico e l'altro (10-3600)."""
+        with self.lock:
+            grezzo = self.cp["preordini"].get("import_intervallo_sec", "60")
+        try:
+            n = int(str(grezzo).strip())
+        except ValueError:
+            return 60
+        return max(10, min(3600, n))
+
+    def set_preordini_import_auto(self, attivo):
+        with self.lock:
+            self.cp["preordini"]["import_auto"] = "on" if attivo else "off"
+
+    def set_preordini_import_intervallo(self, n):
+        n = max(10, min(3600, int(n)))
+        with self.lock:
+            self.cp["preordini"]["import_intervallo_sec"] = str(n)
