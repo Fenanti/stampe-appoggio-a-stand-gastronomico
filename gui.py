@@ -14,11 +14,11 @@ import traceback
 
 import customtkinter as ctk
 
+import stampante
 from chiusura import DatiPeriodo
 from configurazione import Config
 from database import DB
 from logger import log, set_attivo
-import stampante
 from schede import (
     SchedaArticoli,
     SchedaChiusura,
