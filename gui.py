@@ -49,7 +49,7 @@ SCHEDE_DIFFERITE = (
 # Schede "extra": compaiono solo con [Extra] funzioni = on nel file ini
 # (valore letto all'avvio: per cambiarlo si modifica il file e si riapre il
 # programma). Per nascondere un'altra funzione basta aggiungere il suo nome.
-SCHEDE_EXTRA = {"Manutenzione"}
+SCHEDE_EXTRA = set()
 
 
 class App(SchedaRistampa, SchedaChiusura, SchedaArticoli, SchedaConfigurazione,

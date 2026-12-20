@@ -33,7 +33,7 @@ class SchedaManutenzione:
             riga_sospesi, text="Svuota ordini sospesi", width=170, height=32,
             fg_color=PALETTE["red"], hover_color="#c0392b",
             text_color=PALETTE["paper"], font=self._f("btn12", size=12, weight="bold"),
-            command=self._pulisci_sospesi)
+            command=self._pulisci_sospesi_conferma)
         self.btn_pulisci_sospesi.pack(side="left", padx=(0, 8))
         self.lbl_sospesi = ctk.CTkLabel(
             riga_sospesi, text="conto in corso...",
@@ -47,63 +47,71 @@ class SchedaManutenzione:
             font=self._f("hint", size=10), text_color=PALETTE["muted"],
             wraplength=600, justify="left").pack(anchor="w", padx=(2, 0))
 
-        ctk.CTkFrame(tab, height=2, fg_color=PALETTE["line"]).pack(fill="x", pady=(12, 8))
+        if self.cfg.funzioni_extra:
+            ctk.CTkFrame(tab, height=2, fg_color=PALETTE["line"]).pack(fill="x", pady=(12, 8))
 
-        ctk.CTkLabel(tab, text="Pulizia completa movimenti",
-                     font=self._f("h3", size=11, weight="bold"),
-                     text_color=PALETTE["red"]).pack(anchor="w")
-        riga_pulizia = ctk.CTkFrame(tab, fg_color="transparent")
-        riga_pulizia.pack(fill="x", pady=(2, 2))
-        self.btn_pulisci_db = ctk.CTkButton(
-            riga_pulizia, text="Pulisci database", width=170, height=32,
-            fg_color=PALETTE["red"], hover_color="#c0392b",
-            text_color=PALETTE["paper"], font=self._f("btn12", size=12, weight="bold"),
-            command=self._pulisci_database)
-        self.btn_pulisci_db.pack(side="left", padx=(0, 8))
-        self.lbl_pulizia = ctk.CTkLabel(
-            riga_pulizia, text="",
-            font=self._f("hint", size=10), text_color=PALETTE["muted"],
-            wraplength=430, justify="left")
-        self.lbl_pulizia.pack(side="left", fill="x", expand=True)
-        ctk.CTkLabel(
-            tab,
-            text="Cancella TUTTI i movimenti: ordini, righe, articoli venduti, "
-                 "sospesi e totali per serata, azzerando i progressivi. Su SQLite "
-                 "viene prima creato un backup automatico in C:\\sagra\\backups.",
-            font=self._f("hint", size=10), text_color=PALETTE["muted"],
-            wraplength=600, justify="left").pack(anchor="w", padx=(2, 0))
+            ctk.CTkLabel(tab, text="Pulizia completa movimenti",
+                         font=self._f("h3", size=11, weight="bold"),
+                         text_color=PALETTE["red"]).pack(anchor="w")
+            riga_pulizia = ctk.CTkFrame(tab, fg_color="transparent")
+            riga_pulizia.pack(fill="x", pady=(2, 2))
+            self.btn_pulisci_db = ctk.CTkButton(
+                riga_pulizia, text="Pulisci database", width=170, height=32,
+                fg_color=PALETTE["red"], hover_color="#c0392b",
+                text_color=PALETTE["paper"], font=self._f("btn12", size=12, weight="bold"),
+                command=self._pulisci_database)
+            self.btn_pulisci_db.pack(side="left", padx=(0, 8))
+            self.lbl_pulizia = ctk.CTkLabel(
+                riga_pulizia, text="",
+                font=self._f("hint", size=10), text_color=PALETTE["muted"],
+                wraplength=430, justify="left")
+            self.lbl_pulizia.pack(side="left", fill="x", expand=True)
+            ctk.CTkLabel(
+                tab,
+                text="Cancella TUTTI i movimenti: ordini, righe, articoli venduti, "
+                     "sospesi e totali per serata, azzerando i progressivi. Su SQLite "
+                     "viene prima creato un backup automatico in C:\\sagra\\backups.",
+                font=self._f("hint", size=10), text_color=PALETTE["muted"],
+                wraplength=600, justify="left").pack(anchor="w", padx=(2, 0))
 
-        self.var_anagrafiche = ctk.BooleanVar(value=False)
-        ctk.CTkCheckBox(
-            tab,
-            text="Cancella anche le anagrafiche: articoli, tipologie e metodi "
-                 "di pagamento",
-            variable=self.var_anagrafiche,
-            command=self._aggiorna_avviso_pulizia).pack(anchor="w", pady=(8, 2))
-        self.lbl_avviso_pulizia = ctk.CTkLabel(
-            tab, text="", font=self._f("hint", size=10),
-            text_color=PALETTE["muted"], wraplength=600, justify="left")
-        self.lbl_avviso_pulizia.pack(anchor="w", padx=(26, 0))
-        self._aggiorna_avviso_pulizia()
+            self.var_anagrafiche = ctk.BooleanVar(value=False)
+            ctk.CTkCheckBox(
+                tab,
+                text="Cancella anche le anagrafiche: articoli, tipologie e metodi "
+                     "di pagamento",
+                variable=self.var_anagrafiche,
+                command=self._aggiorna_avviso_pulizia).pack(anchor="w", pady=(8, 2))
+            self.lbl_avviso_pulizia = ctk.CTkLabel(
+                tab, text="", font=self._f("hint", size=10),
+                text_color=PALETTE["muted"], wraplength=600, justify="left")
+            self.lbl_avviso_pulizia.pack(anchor="w", padx=(26, 0))
+            self._aggiorna_avviso_pulizia()
 
-        ctk.CTkFrame(tab, height=2, fg_color=PALETTE["line"]).pack(fill="x", pady=(10, 6))
-        ctk.CTkLabel(tab, text="Diagnostica prestazioni",
-                     font=self._f("h3", size=11, weight="bold"),
-                     text_color=PALETTE["blue"]).pack(anchor="w")
-        riga_misura = ctk.CTkFrame(tab, fg_color="transparent")
-        riga_misura.pack(fill="x", pady=(2, 0))
-        self.btn_misura_tempi = ctk.CTkButton(
-            riga_misura, text="Misura tempi", width=170, height=32,
-            font=self._f("btn12", size=12, weight="bold"),
-            command=self._misura_tempi)
-        self.btn_misura_tempi.pack(side="left", padx=(0, 8))
-        self.lbl_misura = ctk.CTkLabel(
-            riga_misura,
-            text="Misura la scheda Chiusura sul periodo del filtro e scrive il "
-                 "risultato nel log. Non modifica il database.",
-            font=self._f("hint", size=10), text_color=PALETTE["muted"],
-            wraplength=430, justify="left")
-        self.lbl_misura.pack(side="left", fill="x", expand=True)
+            ctk.CTkFrame(tab, height=2, fg_color=PALETTE["line"]).pack(fill="x", pady=(10, 6))
+            ctk.CTkLabel(tab, text="Diagnostica prestazioni",
+                         font=self._f("h3", size=11, weight="bold"),
+                         text_color=PALETTE["blue"]).pack(anchor="w")
+            riga_misura = ctk.CTkFrame(tab, fg_color="transparent")
+            riga_misura.pack(fill="x", pady=(2, 0))
+            self.btn_misura_tempi = ctk.CTkButton(
+                riga_misura, text="Misura tempi", width=170, height=32,
+                font=self._f("btn12", size=12, weight="bold"),
+                command=self._misura_tempi)
+            self.btn_misura_tempi.pack(side="left", padx=(0, 8))
+            self.lbl_misura = ctk.CTkLabel(
+                riga_misura,
+                text="Misura la scheda Chiusura sul periodo del filtro e scrive il "
+                     "risultato nel log. Non modifica il database.",
+                font=self._f("hint", size=10), text_color=PALETTE["muted"],
+                wraplength=430, justify="left")
+            self.lbl_misura.pack(side="left", fill="x", expand=True)
+        else:
+            self.var_anagrafiche = None
+            self.lbl_avviso_pulizia = None
+            self.btn_pulisci_db = None
+            self.lbl_pulizia = None
+            self.btn_misura_tempi = None
+            self.lbl_misura = None
 
     def _aggiorna_avviso_pulizia(self):
         if self.var_anagrafiche.get():
@@ -143,6 +151,18 @@ class SchedaManutenzione:
             text=(f"Ordini sospesi presenti: {n}." if n
                   else "Nessun ordine sospeso: la tabella e' gia' pulita."),
             text_color=PALETTE["amber"] if n else PALETTE["muted"])
+
+    def _pulisci_sospesi_conferma(self):
+        """Richiede la password amministratore prima di svuotare i sospesi."""
+        if not self._verifica_password_pulizia():
+            return
+        self._pulisci_sospesi()
+
+    def _pulisci_sospesi_conferma(self):
+        """Richiede la password amministratore prima di svuotare i sospesi."""
+        if not self._verifica_password_pulizia():
+            return
+        self._pulisci_sospesi()
 
     def _pulisci_sospesi(self):
         if not messagebox.askyesno(
@@ -325,9 +345,21 @@ class SchedaManutenzione:
         self.after(0, self._esito_pulizia, msg, livello)
 
     def _esito_pulizia(self, msg, livello):
-        self.btn_pulisci_db.configure(state="normal", text="Pulisci database")
+        if self.btn_pulisci_db is not None:
+            self.btn_pulisci_db.configure(state="normal", text="Pulisci database")
         colore = PALETTE["green"] if livello == "ok" else PALETTE["red"]
-        self.lbl_pulizia.configure(text=msg, text_color=colore)
+        if self.lbl_pulizia is not None:
+            self.lbl_pulizia.configure(text=msg, text_color=colore)
+        log(f"Pulizia database: {msg}")
+        self._aggiorna_conteggio_sospesi()
+
+    def _esito_misura(self, msg, livello):
+        if self.btn_misura_tempi is not None:
+            self.btn_misura_tempi.configure(state="normal", text="Misura tempi")
+        colore = {"ok": PALETTE["green"], "attenzione": PALETTE["amber"],
+                  "errore": PALETTE["red"]}[livello]
+        if self.lbl_misura is not None:
+            self.lbl_misura.configure(text=msg, text_color=colore)
         log(f"Pulizia database: {msg}")
         self._aggiorna_conteggio_sospesi()
 
@@ -366,7 +398,9 @@ class SchedaManutenzione:
         self.after(0, self._esito_misura, msg, livello)
 
     def _esito_misura(self, msg, livello):
-        self.btn_misura_tempi.configure(state="normal", text="Misura tempi")
+        if self.btn_misura_tempi is not None:
+            self.btn_misura_tempi.configure(state="normal", text="Misura tempi")
         colore = {"ok": PALETTE["green"], "attenzione": PALETTE["amber"],
                   "errore": PALETTE["red"]}[livello]
-        self.lbl_misura.configure(text=msg, text_color=colore)
+        if self.lbl_misura is not None:
+            self.lbl_misura.configure(text=msg, text_color=colore)
