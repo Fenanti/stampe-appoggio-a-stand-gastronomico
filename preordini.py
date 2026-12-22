@@ -18,6 +18,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import preordini_web
 from logger import log
 from percorsi import SAGRA_DIR
+import eventi_preordini as eventi
 
 CARTELLA = SAGRA_DIR / "web" / "preordinievo"
 DB_WEB = CARTELLA / "preordinievo.db"
@@ -198,6 +199,8 @@ def sincronizza_articoli(db) -> tuple:
                       (chiave, valore))
     log(f"Preordini: sincronizzati {len(da_scrivere)} articoli in {len(tipi)} "
         f"tipologie ({nascosti} nascosti) -> {DB_WEB}")
+    eventi.registra(f"Sincronizzati {len(da_scrivere)} articoli in {len(tipi)} tipologie")
+    eventi.registra(f"Sincronizzati {len(da_scrivere)} articoli in {len(tipi)} tipologie")
     return len(da_scrivere), coperto, asporto
 
 
@@ -284,6 +287,8 @@ def salva_preordine(dati: dict) -> dict:
             "quantita, prezzo) VALUES(?,?,?,?,?)",
             [(cur.lastrowid, aid, desc, q, pz) for aid, desc, q, pz in dettaglio])
     log(f"Preordine {codice} salvato: {cliente}, EUR {totale:.2f}")
+    eventi.registra(f"Salvato preordine {codice}: {cliente}, EUR {totale:.2f}")
+    eventi.registra(f"Salvato preordine {codice}: {cliente}, EUR {totale:.2f}")
     return {"ok": True, "codice": codice, "totale": totale}
 
 
@@ -348,6 +353,8 @@ class ServerWeb:
         self._thread = threading.Thread(target=self._httpd.serve_forever,
                                         daemon=True, name="preordini-web")
         self._thread.start()
+        eventi.registra(f"Server web attivo su porta {self.porta}")
+        eventi.registra(f"Server web attivo su porta {self.porta}")
         log(f"Preordini: server web attivo su porta {self.porta} ({CARTELLA})")
 
     def ferma(self):
@@ -356,4 +363,6 @@ class ServerWeb:
         self._httpd.shutdown()
         self._httpd.server_close()
         self._httpd, self._thread = None, None
+        eventi.registra("Server web fermato")
+        eventi.registra("Server web fermato")
         log("Preordini: server web fermato.")

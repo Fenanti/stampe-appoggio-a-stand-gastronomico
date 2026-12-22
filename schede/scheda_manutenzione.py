@@ -10,6 +10,7 @@ from logger import is_attivo, log
 from percorsi import SAGRA_DIR
 from prestazioni import misura_chiusura
 from tema import PALETTE
+from sospesi_pickle import carica, scarica
 
 
 class SchedaManutenzione:
@@ -98,6 +99,22 @@ class SchedaManutenzione:
                 font=self._f("btn12", size=12, weight="bold"),
                 command=self._misura_tempi)
             self.btn_misura_tempi.pack(side="left", padx=(0, 8))
+            self.btn_esporta_campione = ctk.CTkButton(
+                riga_misura, text="Aggiorna campione", width=150, height=32,
+                font=self._f("btn12", size=12, weight="bold"),
+                command=self._esporta_campione_sospesi)
+            self.btn_esporta_campione.pack(side="left", padx=(0, 8))
+            self.btn_verifica_sospesi = ctk.CTkButton(
+                riga_misura, text="Verifica sospesi", width=150, height=32,
+                fg_color=PALETTE["overlay"], text_color=PALETTE["paper"],
+                font=self._f("btn12", size=12, weight="bold"),
+                command=self._verifica_sospesi)
+            self.btn_verifica_sospesi.pack(side="left", padx=(0, 8))
+            self.lbl_campione = ctk.CTkLabel(
+                riga_misura, text="Campione e verifica del formato sospesi di GSG.",
+                font=self._f("hint", size=10), text_color=PALETTE["muted"],
+                wraplength=380, justify="left")
+            self.lbl_campione.pack(side="left", fill="x", expand=True)
             self.lbl_misura = ctk.CTkLabel(
                 riga_misura,
                 text="Misura la scheda Chiusura sul periodo del filtro e scrive il "
@@ -404,3 +421,61 @@ class SchedaManutenzione:
                   "errore": PALETTE["red"]}[livello]
         if self.lbl_misura is not None:
             self.lbl_misura.configure(text=msg, text_color=colore)
+
+    def _esporta_campione_sospesi(self):
+        self.btn_esporta_campione.configure(state="disabled", text="Esporto...")
+        threading.Thread(target=self._esporta_campione_thread, daemon=True).start()
+
+    def _esporta_campione_thread(self):
+        try:
+            righe = self.db.query("SELECT id, ordine FROM sospesi ORDER BY id LIMIT 1")
+            if not righe:
+                msg = ("Nessun ordine sospeso: creane uno in GSG con almeno "
+                       "una riga, poi riprova.")
+                colore = PALETTE["red"]
+            else:
+                blob = righe[0]["ordine"]
+                testo = (blob.decode("ascii")
+                         if isinstance(blob, (bytes, bytearray)) else str(blob)).strip()
+                destino = SAGRA_DIR / "esempiosospeso.txt"
+                destino.write_text(testo + "\n", encoding="utf-8")
+                msg = f"Campione aggiornato in {destino} (sospeso id={righe[0]['id']})."
+                colore = PALETTE["green"]
+                log(f"Campione sospesi esportato: {destino}")
+        except Exception:  # noqa: BLE001 - la GUI non deve morire
+            log(traceback.format_exc())
+            msg, colore = "Esportazione campione non riuscita: vedi il log.", PALETTE["red"]
+        self.after(0, lambda: (
+            self.btn_esporta_campione.configure(state="normal", text="Aggiorna campione"),
+            self.lbl_campione.configure(text=msg, text_color=colore)))
+
+    def _verifica_sospesi(self):
+        self.btn_verifica_sospesi.configure(state="disabled", text="Verifico...")
+        threading.Thread(target=self._verifica_sospesi_thread, daemon=True).start()
+
+    def _verifica_sospesi_thread(self):
+        try:
+            righe = self.db.query("SELECT id, ordine FROM sospesi ORDER BY id")
+            if not righe:
+                msg, colore = "Nessun ordine sospeso da verificare.", PALETTE["muted"]
+            else:
+                quante = min(len(righe), 20)
+                ok = 0
+                for r in righe[:quante]:
+                    obj = carica(r["ordine"])
+                    riletti = carica(scarica(obj))
+                    buono = (str(getattr(riletti, "cliente", ""))
+                             == str(getattr(obj, "cliente", "")))
+                    ok += buono
+                    log(f"Verifica sospeso id={r['id']}: "
+                        f"cliente={getattr(obj, 'cliente', '')!r}, "
+                        f"righe={len(getattr(riletti, 'righe', []) or [])}, "
+                        f"round-trip={'OK' if buono else 'FALLITO'}")
+                msg = f"Verificati {quante} sospesi: {ok} round-trip OK. Dettagli nel log."
+                colore = PALETTE["green"] if ok == quante else PALETTE["amber"]
+        except Exception:  # noqa: BLE001 - la GUI non deve morire
+            log(traceback.format_exc())
+            msg, colore = "Verifica non riuscita: vedi il log.", PALETTE["red"]
+        self.after(0, lambda: (
+            self.btn_verifica_sospesi.configure(state="normal", text="Verifica sospesi"),
+            self.lbl_campione.configure(text=msg, text_color=colore)))

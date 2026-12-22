@@ -15,6 +15,8 @@ from decimal import Decimal
 from logger import log
 from preordini import DB_WEB, _tipologie
 from sospesi_pickle import carica, clona, in_base64
+from percorsi import SAGRA_DIR
+import eventi_preordini as eventi
 
 CAMPI_COPIA = ("copia_cliente", "copia_bar", "copia_cucina", "copia_pizzeria",
                "copia_rosticceria", "copia_reparto1", "copia_reparto2",
@@ -27,9 +29,47 @@ def _migra_web(c):
         c.execute("ALTER TABLE preordini ADD COLUMN id_sospeso INTEGER")
 
 
+def assicura_esempio(db=None) -> bool:
+    """Crea esempiosospeso.txt se manca: prima dal DB, poi dal template."""
+    destino = SAGRA_DIR / "esempiosospeso.txt"
+    if destino.exists():
+        return False
+    sorgente = None
+    if db is not None:
+        righe = db.query("SELECT ordine FROM sospesi ORDER BY id LIMIT 1")
+        if righe:
+            sorgente = righe[0]["ordine"]
+    if sorgente is None:
+        try:
+            from campione_sospeso import CAMPIONE_BASE64
+            sorgente = CAMPIONE_BASE64
+        except ImportError:
+            return False
+    testo = (sorgente.decode("ascii")
+             if isinstance(sorgente, (bytes, bytearray)) else str(sorgente)).strip()
+    destino.write_text(testo + "\n", encoding="utf-8")
+    log(f"Creato esempiosospeso.txt in {destino}")
+    return True
+
+
 def _campione(db):
+    """Sospeso vero, poi esempiosospeso.txt, poi template incorporato."""
+    assicura_esempio(db)
     righe = db.query("SELECT ordine FROM sospesi ORDER BY id LIMIT 1")
-    return carica(righe[0]["ordine"]) if righe else None
+    if righe:
+        return carica(righe[0]["ordine"])
+    esterno = SAGRA_DIR / "esempiosospeso.txt"
+    if esterno.exists():
+        testo = "".join(esterno.read_text(encoding="utf-8",
+                                          errors="ignore").split())
+        if testo:
+            return carica(testo)
+    try:
+        from campione_sospeso import CAMPIONE_BASE64
+    except ImportError:
+        return None
+    return carica(CAMPIONE_BASE64)
+
 
 
 def _listino(db) -> dict:
@@ -111,8 +151,9 @@ def importa(db, dry_run: bool = False):
     """
     campione = _campione(db)
     if campione is None:
-        raise LookupError("Nessun ordine sospeso campione: creane uno in GSG "
-                          "con almeno una riga e riprova.")
+        raise LookupError("Nessun ordine sospeso campione: ne' nella tabella "
+                          "sospesi ne' incorporato. Creane uno in GSG ed "
+                          "esportalo con esporta_campione.py.")
     if not getattr(campione, "righe", None):
         raise LookupError("Il sospeso campione non ha righe.")
     reali_sospesi = db.colonne_reali("sospesi")
@@ -160,9 +201,17 @@ def importa(db, dry_run: bool = False):
                             "id_sospeso = ? WHERE id = ?",
                             (id_sospeso, pre["id"]))
                 risultati.append((pre["codice"], id_sospeso))
+                eventi.registra(f"Import {pre['codice']} -> sospeso id={id_sospeso}")
+                eventi.registra(f"Import {pre['codice']} -> sospeso id={id_sospeso}")
+                eventi.registra(f"Import {pre['codice']} -> sospeso id={id_sospeso}")
+                eventi.registra(f"Import {pre['codice']} -> sospeso id={id_sospeso}")
                 log(f"Preordine {pre['codice']} -> sospeso id={id_sospeso}")
             except Exception as err:  # noqa: BLE001 - un ordine non blocca gli altri
                 errori.append((pre["codice"], str(err)))
+                eventi.registra(f"Import {pre['codice']} fallito: {err}")
+                eventi.registra(f"Import {pre['codice']} fallito: {err}")
+                eventi.registra(f"Import {pre['codice']} fallito: {err}")
+                eventi.registra(f"Import {pre['codice']} fallito: {err}")
                 log(f"Import preordine {pre['codice']} fallito: {err}")
         web.commit()
     finally:
@@ -178,6 +227,10 @@ class ImportatoreAutomatico:
         self._on_esito = on_esito
         self._stop = threading.Event()
         self._thread = None
+        self._avvisato = False
+        self._avvisato = False
+        self._avvisato = False
+        self._avvisato = False
 
     @property
     def attivo(self) -> bool:
@@ -203,8 +256,39 @@ class ImportatoreAutomatico:
                 break
             try:
                 risultati, errori = importa(self._db)
+            except LookupError as err:
+                if not self._avvisato:
+                    log(f"Import automatico in attesa: {err}")
+                    self._avvisato = True
+                continue
+            except LookupError as err:
+                if not self._avvisato:
+                    log(f"Import automatico in attesa: {err}")
+                    eventi.registra(f"Import in attesa: {err}")
+                    self._avvisato = True
+                continue
+            except LookupError as err:
+                if not self._avvisato:
+                    log(f"Import automatico in attesa: {err}")
+                    eventi.registra(f"Import in attesa: {err}")
+                    self._avvisato = True
+                continue
+            except LookupError as err:
+                if not self._avvisato:
+                    log(f"Import automatico in attesa: {err}")
+                    eventi.registra(f"Import in attesa: {err}")
+                    self._avvisato = True
+                continue
             except Exception as err:  # noqa: BLE001 - il ciclo non deve morire
                 log(f"Import automatico non riuscito: {err}")
                 continue
+            if risultati:
+                self._avvisato = False
+            if risultati:
+                self._avvisato = False
+            if risultati:
+                self._avvisato = False
+            if risultati:
+                self._avvisato = False
             if (risultati or errori) and self._on_esito:
                 self._on_esito(risultati, errori)
