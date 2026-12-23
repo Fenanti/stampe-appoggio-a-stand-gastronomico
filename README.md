@@ -91,3 +91,19 @@ StampaTalloncini/
     ├── scheda_chiusura.py / scheda_ristampa.py / scheda_articoli.py
     ├── scheda_configurazione.py / scheda_personalizzazione.py
     └── scheda_manutenzione.py
+
+
+Licenza
+GSG Dashboard è gratuito ma non è libero: si può usare quanto si vuole, non si può vendere né spacciare per proprio. Il testo completo è in LICENSE e va tenuto insieme al programma anche quando lo si passa a qualcun altro.
+
+Si può	
+usarlo gratis, su quante macchine servono, per sempre	
+passarlo a un'altra sagra, intero e senza chiedere soldi	
+ritoccare le pagine di wwwroot per la propria sagra	
+Non si può
+venderlo, noleggiarlo, includerlo in un prodotto a pagamento
+toglierne il nome dell'autore o presentarlo come proprio
+
+Questo repository pubblica il programma compilato e restano valide: la licenza di GSG Dashboard non le sostituisce.
+
+Progetto indipendente, non affiliato né approvato dagli autori di Gestione Stand Gastronomico, di cui non ridistribuisce nessuna parte.
