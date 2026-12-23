@@ -61,7 +61,7 @@ class App(SchedaRistampa, SchedaChiusura, SchedaArticoli, SchedaConfigurazione,
         ctk.set_appearance_mode("dark")
         applica_tema()
 
-        self.title(f"{NOME_PRODOTTO} V. {VERSIONE} · GSG")
+        self.title(f"{NOME_PRODOTTO} V. {VERSIONE} · GSG by Giampo")
         self.geometry("800x600")
         self.minsize(720, 580)
         self.configure(fg_color=PALETTE["bg"])

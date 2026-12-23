@@ -76,12 +76,38 @@ def _migra(c):
             c.execute(f"ALTER TABLE articoli ADD COLUMN {colonna} {definition}")
 
 
+def assicura_logo() -> bool:
+    """Scrive logo.png dal modulo incorporato, solo se il file non c'e'.
+
+    Il file su disco vince sempre: chi organizza la sagra puo' sostituirlo
+    senza ricompilare. Se non c'e' nemmeno il modulo, la pagina web nasconde
+    da sola il riquadro del logo.
+    """
+    destino = CARTELLA / "logo.png"
+    if destino.exists():
+        return False
+    try:
+        import base64
+
+        from logo_predefinito import LOGO_BASE64
+    except ImportError:
+        return False
+    try:
+        destino.write_bytes(base64.b64decode(LOGO_BASE64))
+    except (ValueError, OSError) as err:
+        log(f"Logo predefinito non scritto: {err}")
+        return False
+    log(f"Logo predefinito scritto in {destino}")
+    return True
+
+
 def prepara_cartella():
     """Crea cartella, asset e database. Idempotente."""
     (CARTELLA / "assets").mkdir(parents=True, exist_ok=True)
     (CARTELLA / "index.html").write_text(preordini_web.INDEX_HTML, encoding="utf-8")
     (CARTELLA / "assets" / "stile.css").write_text(preordini_web.STILE_CSS, encoding="utf-8")
     (CARTELLA / "assets" / "app.js").write_text(preordini_web.APP_JS, encoding="utf-8")
+    assicura_logo()
     with _conn() as c:
         c.executescript(SCHEMA)
         _migra(c)
