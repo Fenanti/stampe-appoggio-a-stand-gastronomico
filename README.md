@@ -96,52 +96,37 @@ preordini che diventano automaticamente ordini sospesi in GSG.
 - Per i preordini dal telefono: dispositivo nella stessa rete Wi-Fi del PC cassa
 
 
+## Struttura del progetto
+
+```text
 StampaTalloncini/
 ├── build.ps1 / release.ps1 / release_eseguibile.ps1
 ├── main.py / gui.py / worker.py
 ├── chiusura.py / ristampa.py / stampante.py
 ├── database.py / configurazione.py / logger.py / percorsi.py
 ├── prestazioni.py / misura_tempi.py / diagnostica_schema.py
-├── preordini.py / importa_preordini.py / sospesi_pickle.py
-├── tema.py / versione.py / versione.txt / wiki.py
+├── preordini.py / preordini_web.py / importa_preordini.py
+├── eventi_preordini.py / sospesi_pickle.py / campione_sospeso.py
+├── logo_predefinito.py / tema.py / versione.py / versione.txt / wiki.py
 ├── manuale.json / favicon.ico / splash_screen.jpg
-├── requirements.txt / README.md / Licenza.md
+├── requirements.txt / README.md
 └── schede/
     ├── scheda_chiusura.py / scheda_ristampa.py / scheda_articoli.py
     ├── scheda_configurazione.py / scheda_personalizzazione.py
-    ├── scheda_manutenzione.py / scheda_preordini.py
+    └── scheda_manutenzione.py / scheda_preordini.py
+```
 
+## Licenza
 
-Licenza
-Talloncini & Chiusura — stampe d'appoggio per stand gastronomici è gratuito ma
-non è libero: si può usare quanto si vuole, non si può vendere né spacciare per
-proprio. Il testo completo è in LICENSE e va tenuto insieme al programma anche
-quando lo si passa a qualcun altro.
-Si può:
-usarlo gratis, su quante macchine servono, per sempre
-passarlo a un'altra sagra, intero e senza chiedere soldi
-ritoccare le pagine di wwwroot per la propria sagra
-Non si può:
-venderlo, noleggiarlo, includerlo in un prodotto a pagamento
-toglierne il nome dell'autore o presentarlo come proprio
+**Talloncini & Chiusura — stampe d'appoggio per stand gastronomici** è gratuito ma non è software libero: si può usare liberamente, ma non si può vendere né spacciare per proprio.
 
-Questo repository pubblica il programma compilato e restano valide: 
-la licenza di Talloncini e Chiusura non le sostituisce.
-Progetto indipendente, non affiliato né approvato dagli autori 
-di Gestione Stand Gastronomico, di cui non ridistribuisce nessuna parte.
+**Si può:**
+- usarlo gratis, su quante macchine servono, per sempre;
+- passarlo a un'altra sagra, intero e senza chiedere compensi;
+- personalizzare i file di configurazione e il logo (`logo.png`) per la propria sagra.
 
+**Non si può:**
+- venderlo, noleggiarlo o includerlo in un prodotto a pagamento;
+- toglierne il nome dell'autore o presentarlo come proprio.
 
-Licenza
-Talloncini & Chiusura — stampe d'appoggio per stand gastronomici è gratuito ma non è libero: si può usare quanto si vuole, non si può vendere né spacciare per proprio. Il testo completo è in LICENSE e va tenuto insieme al programma anche quando lo si passa a qualcun altro.
-
-Si può	
-usarlo gratis, su quante macchine servono, per sempre	
-passarlo a un'altra sagra, intero e senza chiedere soldi	
-ritoccare le pagine di wwwroot per la propria sagra	
-Non si può
-venderlo, noleggiarlo, includerlo in un prodotto a pagamento
-toglierne il nome dell'autore o presentarlo come proprio
-
-Questo repository pubblica il programma compilato e restano valide: la licenza di GSG Dashboard non le sostituisce.
-
-Progetto indipendente, non affiliato né approvato dagli autori di Gestione Stand Gastronomico, di cui non ridistribuisce nessuna parte.
+Progetto indipendente, non affiliato né approvato dagli autori di **Gestione Stand Gastronomico**, di cui non ridistribuisce nessuna parte.
