@@ -15,14 +15,14 @@ import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
+import eventi_preordini as eventi
 import preordini_web
 from logger import log
 from percorsi import SAGRA_DIR
-import eventi_preordini as eventi
 
 CARTELLA = SAGRA_DIR / "web" / "preordinievo"
 DB_WEB = CARTELLA / "preordinievo.db"
-PORTA_DEFAULT = 8080
+PORTA_DEFAULT = 9090
 MAX_BODY = 64 * 1024
 
 # possibili chiavi con cui un articolo punta alla sua tipologia
