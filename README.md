@@ -94,7 +94,7 @@ StampaTalloncini/
 
 
 Licenza
-GSG Dashboard è gratuito ma non è libero: si può usare quanto si vuole, non si può vendere né spacciare per proprio. Il testo completo è in LICENSE e va tenuto insieme al programma anche quando lo si passa a qualcun altro.
+Talloncini & Chiusura — stampe d'appoggio per stand gastronomici è gratuito ma non è libero: si può usare quanto si vuole, non si può vendere né spacciare per proprio. Il testo completo è in LICENSE e va tenuto insieme al programma anche quando lo si passa a qualcun altro.
 
 Si può	
 usarlo gratis, su quante macchine servono, per sempre	
